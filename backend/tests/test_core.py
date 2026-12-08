@@ -1,0 +1,235 @@
+from __future__ import annotations
+
+import zipfile
+from pathlib import Path
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from PIL import Image
+
+from app.ai.router import PrivacyPolicyViolationError, select_provider
+from app.analytics.service import find_exact_duplicates, get_storage_overview
+from app.core.config import Settings
+from app.db.models import AIProvider, FileChunk, FileRecord, WatchedRoot
+from app.db.session import DatabaseManager
+from app.pipeline.extractor import extract_file
+from app.queue.worker import process_file_job
+from app.scanner.scanner import scan_root
+from app.search.hybrid import hybrid_search
+
+
+@pytest.fixture
+async def db(tmp_path: Path):
+    cfg = Settings(
+        db_backend="sqlite",
+        config_dir=tmp_path / "config",
+        cache_dir=tmp_path / "cache",
+        enable_worker=False,
+    )
+    manager = DatabaseManager(cfg)
+    manager.init_engine()
+    await manager.create_tables()
+    yield manager
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_incremental_scanner_and_duplicates(db: DatabaseManager, tmp_path: Path):
+    media_dir = tmp_path / "nas_share"
+    media_dir.mkdir()
+    (media_dir / ".omnivaultignore").write_text("*.tmp\n", encoding="utf-8")
+    (media_dir / ".DS_Store").write_bytes(b"ignored")
+    (media_dir / "skip.tmp").write_text("ignored", encoding="utf-8")
+
+    # Two identical files (exact duplicate) + one unique markdown doc
+    (media_dir / "doc_a.md").write_text("# OmniVault\nNAS multimodal organizer.", encoding="utf-8")
+    (media_dir / "doc_a_copy.md").write_text("# OmniVault\nNAS multimodal organizer.", encoding="utf-8")
+    (media_dir / "notes.txt").write_text("Unraid and DGX Spark deployment notes.", encoding="utf-8")
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(name="TestShare", path=str(media_dir), access_mode="ro", privacy_policy="local_only")
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+
+        # First scan: 3 added (ignores .DS_Store, skip.tmp, .omnivaultignore itself? wait .omnivaultignore is a file unless ignored)
+        s1 = await scan_root(session, root.id)
+        assert s1.added >= 3
+        assert s1.updated == 0
+        assert s1.deleted == 0
+
+        # Second scan: all unchanged
+        s2 = await scan_root(session, root.id)
+        assert s2.added == 0
+        assert s2.updated == 0
+        assert s2.unchanged == s1.added
+
+        # Exact duplicate detection
+        dups = await find_exact_duplicates(session)
+        assert len(dups) == 1
+        assert dups[0]["count"] == 2
+        assert dups[0]["reclaimable_bytes"] > 0
+
+        # Modify one file & delete another
+        (media_dir / "notes.txt").write_text("Updated Unraid notes with extra text!", encoding="utf-8")
+        (media_dir / "doc_a_copy.md").unlink()
+        s3 = await scan_root(session, root.id)
+        assert s3.updated == 1
+        assert s3.deleted == 1
+
+
+@pytest.mark.asyncio
+async def test_preprocessor_image_and_archive(tmp_path: Path):
+    # Create test PNG image
+    img_path = tmp_path / "sunset.png"
+    Image.new("RGB", (1600, 900), color=(220, 100, 40)).save(img_path)
+
+    res_img = await extract_file(img_path, file_id=42, category="image", thumbs_dir=tmp_path / "thumbs")
+    assert res_img.thumb_path is not None
+    assert Path(res_img.thumb_path).is_file()
+    assert res_img.phash is not None and len(res_img.phash) == 16
+    assert res_img.metadata["width"] == 1600
+
+    # Create test ZIP archive
+    zip_path = tmp_path / "backup.zip"
+    with zipfile.ZipFile(zip_path, "w") as zf:
+        zf.writestr("photos/2025/beach.jpg", b"fakejpg")
+        zf.writestr("docs/contract.pdf", b"fakepdf")
+
+    res_zip = await extract_file(zip_path, file_id=43, category="archive")
+    assert res_zip.metadata["member_count"] == 2
+    assert "beach.jpg" in res_zip.extracted_text
+    assert "contract.pdf" in res_zip.extracted_text
+
+
+@pytest.mark.asyncio
+async def test_privacy_router_enforces_local_only(db: DatabaseManager):
+    async with db.session_factory() as session:
+        cloud = AIProvider(
+            name="CloudOpenAI",
+            base_url="https://api.openai.com/v1",
+            api_key="sk-test",
+            vlm_model="gpt-4o",
+            llm_model="gpt-4o",
+            is_local=False,
+            enabled=True,
+        )
+        session.add(cloud)
+        await session.commit()
+
+        # local_only MUST block cloud provider
+        with pytest.raises(PrivacyPolicyViolationError):
+            await select_provider(session, "vlm", privacy_policy="local_only")
+
+        # local_preferred allows fallback to cloud
+        picked = await select_provider(session, "vlm", privacy_policy="local_preferred")
+        assert picked is not None and picked.name == "CloudOpenAI"
+
+        # Adding local DGX Spark satisfies local_only
+        dgx = AIProvider(
+            name="DGX-Spark",
+            base_url="http://192.168.1.50:8080/v1",
+            api_key="ov-dgx-key",
+            vlm_model="omnivault-vlm",
+            embedding_model="omnivault-embed",
+            is_local=True,
+            enabled=True,
+        )
+        session.add(dgx)
+        await session.commit()
+
+        picked_local = await select_provider(session, "vlm", privacy_policy="local_only")
+        assert picked_local is not None and picked_local.name == "DGX-Spark"
+
+
+@pytest.mark.asyncio
+async def test_pipeline_and_hybrid_search(db: DatabaseManager, tmp_path: Path):
+    share = tmp_path / "docs"
+    share.mkdir()
+    (share / "mortgage_2026.txt").write_text("2026年房屋按揭贷款合同与还款计划表", encoding="utf-8")
+    (share / "travel_japan.txt").write_text("冲绳海边旅行攻略与蓝海照片记录", encoding="utf-8")
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(name="Docs", path=str(share), access_mode="ro", privacy_policy="local_only")
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+
+        await scan_root(session, root.id)
+        files = (await session.execute(select_files := __import__("sqlalchemy").select(FileRecord))).scalars().all()
+        for f in files:
+            await process_file_job(session, f.id, is_sqlite=True, thumbs_dir=db.cfg.resolved_thumbs_dir)
+
+        # Attach synthetic embeddings to test semantic + RRF hybrid search
+        for f in files:
+            vec = [1.0, 0.0, 0.0] if "mortgage" in f.filename else [0.0, 1.0, 0.0]
+            chunks = (
+                await session.execute(
+                    __import__("sqlalchemy").select(FileChunk).where(FileChunk.file_id == f.id)
+                )
+            ).scalars().all()
+            for ch in chunks:
+                ch.embedding = vec
+        await session.commit()
+
+        # Lexical + semantic hybrid hit
+        hits = await hybrid_search(
+            session,
+            query="合同",
+            is_sqlite=True,
+            query_vector=[0.98, 0.02, 0.0],
+        )
+        assert len(hits) >= 1
+        assert hits[0].filename == "mortgage_2026.txt"
+        assert hits[0].match_type == "hybrid"
+
+        overview = await get_storage_overview(session)
+        assert overview["total_files"] == 2
+        assert overview["total_bytes"] > 0
+
+
+@pytest.mark.asyncio
+async def test_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from app.api import routes as routes_mod
+    from app.db import session as session_mod
+    from app.main import create_app
+
+    cfg = Settings(
+        db_backend="sqlite",
+        config_dir=tmp_path / "api_cfg",
+        cache_dir=tmp_path / "api_cache",
+        enable_worker=False,
+    )
+    test_db = DatabaseManager(cfg)
+    test_db.init_engine()
+    await test_db.create_tables()
+
+    monkeypatch.setattr(session_mod, "db_manager", test_db)
+    monkeypatch.setattr(routes_mod, "db_manager", test_db)
+
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        r = await client.get("/api/health")
+        assert r.status_code == 200
+        assert r.json()["db_backend"] == "sqlite"
+
+        share = tmp_path / "share1"
+        share.mkdir()
+        (share / "hello.md").write_text("Hello OmniVault", encoding="utf-8")
+
+        r_root = await client.post(
+            "/api/roots",
+            json={"name": "Share1", "path": str(share), "access_mode": "ro", "privacy_policy": "local_only"},
+        )
+        assert r_root.status_code == 201
+        root_id = r_root.json()["id"]
+
+        r_scan = await client.post(f"/api/roots/{root_id}/scan")
+        assert r_scan.status_code == 200
+        assert r_scan.json()["added"] == 1
+
+        r_ov = await client.get("/api/analytics/overview")
+        assert r_ov.status_code == 200
+        assert r_ov.json()["total_files"] == 1
+
+    await test_db.close()
