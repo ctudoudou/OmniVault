@@ -1,0 +1,39 @@
+:8080 {
+	# 公开健康检查端点（供 Unraid / 监控探测）
+	handle /health {
+		header Content-Type application/json
+		respond `{"status":"ok","service":"omnivault-dgx-gateway"}` 200
+	}
+
+	# 所有 /v1/* 接口强制校验 Bearer API Key
+	@api path /v1/*
+	handle @api {
+		@unauthorized not header Authorization "Bearer {$DGX_API_KEY}"
+		respond @unauthorized `{"error":{"message":"Invalid or missing API key","type":"authentication_error"}}` 401
+
+		# Embedding 向量接口
+		handle /v1/embeddings* {
+			reverse_proxy embed:8000 {
+				flush_interval -1
+			}
+		}
+
+		# ASR 语音转写接口
+		handle /v1/audio/* {
+			reverse_proxy asr:8000 {
+				flush_interval -1
+			}
+		}
+
+		# VLM / LLM 对话与模型列表接口
+		handle {
+			reverse_proxy vlm:8000 {
+				flush_interval -1
+			}
+		}
+	}
+
+	handle {
+		respond `{"error":"Not Found"}` 404
+	}
+}

@@ -1,0 +1,152 @@
+name: omnivault-dgx-spark
+
+services:
+  # ============================================================================
+  # 1. VLM / LLM 多模态推理服务 (vLLM ARM64 · 魔搭本地模型离线加载)
+  # ============================================================================
+  vlm:
+    image: ${VLM_IMAGE:-nvcr.io/nvidia/vllm:25.09-py3}
+    container_name: omnivault-dgx-vlm
+    profiles: ["vlm", "all"]
+    restart: unless-stopped
+    ipc: host
+    ulimits:
+      memlock: -1
+      stack: 67108864
+    environment:
+      - VLLM_USE_MODELSCOPE=True
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+    volumes:
+      - ${MODEL_DIR:-/data/omnivault-models}/vlm:/models/vlm:ro
+    command:
+      - python3
+      - -m
+      - vllm.entrypoints.openai.api_server
+      - --model
+      - /models/vlm
+      - --served-model-name
+      - ${VLM_SERVED_NAME:-omnivault-vlm}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --trust-remote-code
+      - --gpu-memory-utilization
+      - "${VLM_GPU_MEM_UTIL:-0.55}"
+      - --max-model-len
+      - "${VLM_MAX_MODEL_LEN:-16384}"
+      - --max-num-seqs
+      - "${VLM_MAX_NUM_SEQS:-16}"
+      - --limit-mm-per-prompt
+      - image=8
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+  # ============================================================================
+  # 2. Embedding 向量服务 (vLLM Embed Runner · 魔搭本地模型离线加载)
+  # ============================================================================
+  embed:
+    image: ${EMBED_IMAGE:-nvcr.io/nvidia/vllm:25.09-py3}
+    container_name: omnivault-dgx-embed
+    profiles: ["embed", "all"]
+    restart: unless-stopped
+    ipc: host
+    environment:
+      - VLLM_USE_MODELSCOPE=True
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+    volumes:
+      - ${MODEL_DIR:-/data/omnivault-models}/embed:/models/embed:ro
+    command:
+      - python3
+      - -m
+      - vllm.entrypoints.openai.api_server
+      - --model
+      - /models/embed
+      - --served-model-name
+      - ${EMBED_SERVED_NAME:-omnivault-embed}
+      - --task
+      - embed
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --trust-remote-code
+      - --gpu-memory-utilization
+      - "${EMBED_GPU_MEM_UTIL:-0.10}"
+      - --max-model-len
+      - "${EMBED_MAX_MODEL_LEN:-8192}"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 15
+      start_period: 60s
+
+  # ============================================================================
+  # 3. ASR 语音转写服务 (OpenAI /v1/audio/transcriptions 兼容)
+  # ============================================================================
+  asr:
+    image: ${ASR_IMAGE:-fedirz/faster-whisper-server:latest-cuda}
+    container_name: omnivault-dgx-asr
+    profiles: ["asr", "all"]
+    restart: unless-stopped
+    environment:
+      - WHISPER__MODEL=/models/asr
+      - WHISPER__INFERENCE_DEVICE=cuda
+      - WHISPER__COMPUTE_TYPE=float16
+      - UVICORN_PORT=8000
+    volumes:
+      - ${MODEL_DIR:-/data/omnivault-models}/asr:/models/asr:ro
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8000/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 45s
+
+  # ============================================================================
+  # 4. 统一 API 网关 (单端口 + Bearer Token 鉴权 + 路由分发)
+  # ============================================================================
+  gateway:
+    image: caddy:2-alpine
+    container_name: omnivault-dgx-gateway
+    profiles: ["vlm", "embed", "asr", "all"]
+    restart: unless-stopped
+    environment:
+      - DGX_API_KEY=${DGX_API_KEY:?DGX_API_KEY is required}
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - ./gateway/Caddyfile:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8080/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
