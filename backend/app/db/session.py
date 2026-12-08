@@ -68,15 +68,16 @@ class DatabaseManager:
             self.init_engine()
         assert self.engine is not None
 
-        async with self.engine.begin() as conn:
-            if not self.is_sqlite:
-                # PostgreSQL Standard mode extensions (best-effort)
+        if not self.is_sqlite:
+            # PostgreSQL Standard mode extensions (each in its own transaction so failure never aborts DDL)
+            for ext in ("vector", "pg_trgm"):
                 try:
-                    await conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector;"))
-                    await conn.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm;"))
+                    async with self.engine.begin() as conn:
+                        await conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {ext};"))
                 except Exception:
                     pass
 
+        async with self.engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 
             if self.is_sqlite:
