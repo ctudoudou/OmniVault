@@ -2,34 +2,225 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --ov-bg: #f5f5f7;
+  --ov-surface: #ffffff;
+  --ov-surface-2: #f8f9fa;
+  --ov-glass: rgba(255, 255, 255, 0.78);
+  --ov-sidebar: rgba(245, 245, 247, 0.85);
+  --ov-border: rgba(0, 0, 0, 0.06);
+  --ov-border-strong: rgba(0, 0, 0, 0.1);
+  --ov-text: #1d1d1f;
+  --ov-text-secondary: #6e6e73;
+  --ov-text-tertiary: #86868b;
+  --ov-accent: #0071e3;
+  --ov-accent-soft: rgba(0, 113, 227, 0.1);
+  --ov-hover: rgba(0, 0, 0, 0.035);
+  --ov-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 16px rgba(0, 0, 0, 0.03);
+  --ov-shadow-md: 0 4px 20px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+[data-theme="dark"] {
+  --ov-bg: #000000;
+  --ov-surface: #1c1c1e;
+  --ov-surface-2: #242426;
+  --ov-glass: rgba(28, 28, 30, 0.78);
+  --ov-sidebar: rgba(20, 20, 22, 0.88);
+  --ov-border: rgba(255, 255, 255, 0.08);
+  --ov-border-strong: rgba(255, 255, 255, 0.14);
+  --ov-text: #f5f5f7;
+  --ov-text-secondary: #98989d;
+  --ov-text-tertiary: #6e6e73;
+  --ov-accent: #2997ff;
+  --ov-accent-soft: rgba(41, 151, 255, 0.15);
+  --ov-hover: rgba(255, 255, 255, 0.06);
+  --ov-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --ov-shadow-md: 0 8px 30px rgba(0, 0, 0, 0.45);
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
-    "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  background: var(--ov-bg);
+  color: var(--ov-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter",
+    "PingFang SC", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
-/* Subtle custom scrollbars */
+.ov-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.ov-card {
+  background: var(--ov-surface);
+  border: 1px solid var(--ov-border);
+  border-radius: 18px;
+  box-shadow: var(--ov-shadow-sm);
+  transition: transform 0.2s cubic-bezier(0.25, 0.1, 0.25, 1),
+    box-shadow 0.2s cubic-bezier(0.25, 0.1, 0.25, 1),
+    border-color 0.2s ease;
+}
+
+.ov-card-hover:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--ov-shadow-md);
+  border-color: var(--ov-border-strong);
+}
+
+.ov-glass-bar {
+  background: var(--ov-glass);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border-bottom: 1px solid var(--ov-border);
+}
+
+.ov-sidebar {
+  background: var(--ov-sidebar);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+  border-right: 1px solid var(--ov-border);
+}
+
+.ov-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  padding: 10px 14px;
+  border-radius: 11px;
+  border: none;
+  background: transparent;
+  color: var(--ov-text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+  text-align: left;
+}
+
+.ov-nav-item:hover {
+  background: var(--ov-hover);
+  color: var(--ov-text);
+}
+
+.ov-nav-item.active {
+  background: var(--ov-accent-soft);
+  color: var(--ov-accent);
+  font-weight: 600;
+}
+
+.ov-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid var(--ov-border);
+  background: var(--ov-surface);
+  color: var(--ov-text-secondary);
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+
+.ov-pill:hover {
+  border-color: var(--ov-border-strong);
+  color: var(--ov-text);
+}
+
+.ov-pill.active {
+  background: var(--ov-text);
+  color: var(--ov-surface);
+  border-color: transparent;
+}
+
+.ov-spotlight-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: var(--ov-surface-2);
+  border: 1px solid var(--ov-border);
+  transition: all 0.18s ease;
+}
+
+.ov-spotlight-input:focus-within {
+  background: var(--ov-surface);
+  border-color: var(--ov-accent);
+  box-shadow: 0 0 0 3px var(--ov-accent-soft);
+}
+
+.ov-spotlight-input input {
+  flex: 1;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--ov-text);
+  font-size: 14px;
+}
+
+.ov-spotlight-input input::placeholder {
+  color: var(--ov-text-tertiary);
+}
+
+.ov-media-card {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--ov-surface);
+  border: 1px solid var(--ov-border);
+  box-shadow: var(--ov-shadow-sm);
+  cursor: pointer;
+  transition: transform 0.22s cubic-bezier(0.25, 0.1, 0.25, 1),
+    box-shadow 0.22s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.ov-media-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--ov-shadow-md);
+}
+
+.ov-media-card img {
+  transition: transform 0.35s cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+.ov-media-card:hover img {
+  transform: scale(1.035);
+}
+
+.ov-list-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 13px 18px;
+  border-bottom: 1px solid var(--ov-border);
+  transition: background 0.14s ease;
+}
+
+.ov-list-row:last-child {
+  border-bottom: none;
+}
+
+.ov-list-row.clickable {
+  cursor: pointer;
+}
+
+.ov-list-row.clickable:hover {
+  background: var(--ov-hover);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(134, 134, 139, 0.3);
   border-radius: 999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.45);
-}
-
-.ov-file-card {
-  transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-}
-
-.ov-file-card:hover {
-  transform: translateY(-2px);
 }

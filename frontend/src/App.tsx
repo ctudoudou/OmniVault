@@ -1,31 +1,20 @@
-import React, { useEffect, useState } from "react";
-import {
-  App as AntApp,
-  Badge,
-  Button,
-  ConfigProvider,
-  Layout,
-  Menu,
-  Space,
-  Tag,
-  Tooltip,
-  Typography,
-  theme,
-} from "antd";
+import React, { useEffect, useRef, useState } from "react";
+import { App as AntApp, Button, ConfigProvider, Tooltip, theme } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
-  BulbFilled,
-  BulbOutlined,
+  CloseCircleFilled,
   ClusterOutlined,
   CopyOutlined,
-  DashboardOutlined,
   DatabaseOutlined,
   FolderOpenOutlined,
   HddOutlined,
+  MoonOutlined,
   PauseCircleOutlined,
+  PieChartOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
   SearchOutlined,
+  SunOutlined,
 } from "@ant-design/icons";
 import { AIProvider, FileDetail, HealthInfo, OverviewData, WatchedRoot, api } from "./api";
 import { FileDetailDrawer } from "./components/FileDetailDrawer";
@@ -35,18 +24,15 @@ import { ProvidersPage } from "./pages/ProvidersPage";
 import { RootsPage } from "./pages/RootsPage";
 import { SearchPage } from "./pages/SearchPage";
 
-const { Header, Sider, Content } = Layout;
-const { Text, Title } = Typography;
-
 type TabKey = "dashboard" | "search" | "roots" | "duplicates" | "providers";
 
-const PAGE_TITLES: Record<TabKey, string> = {
-  dashboard: "存储与索引概览",
-  search: "多模态混合语义检索",
-  roots: "NAS 存储目录管理",
-  duplicates: "精确重复文件分析",
-  providers: "AI 算力节点管理",
-};
+const NAV_ITEMS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
+  { key: "dashboard", label: "存储概览", icon: <PieChartOutlined /> },
+  { key: "search", label: "智能检索", icon: <SearchOutlined /> },
+  { key: "roots", label: "NAS 目录", icon: <FolderOpenOutlined /> },
+  { key: "duplicates", label: "重复文件", icon: <CopyOutlined /> },
+  { key: "providers", label: "AI 算力", icon: <ClusterOutlined /> },
+];
 
 function OmniVaultShell({
   isDark,
@@ -56,13 +42,15 @@ function OmniVaultShell({
   onToggleTheme: () => void;
 }) {
   const { message } = AntApp.useApp();
-  const [collapsed, setCollapsed] = useState(false);
   const [tab, setTab] = useState<TabKey>("dashboard");
+  const [searchInput, setSearchInput] = useState("");
+  const [activeQuery, setActiveQuery] = useState("");
   const [health, setHealth] = useState<HealthInfo | null>(null);
   const [overview, setOverview] = useState<OverviewData | null>(null);
   const [roots, setRoots] = useState<WatchedRoot[]>([]);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [selectedFile, setSelectedFile] = useState<FileDetail | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const refreshAll = async () => {
     try {
@@ -90,6 +78,18 @@ function OmniVaultShell({
     return () => clearInterval(timer);
   }, []);
 
+  // Global Cmd+K / Ctrl+K Spotlight shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   const handleOpenFile = async (fileId: number) => {
     try {
       const detail = await api.fileDetail(fileId);
@@ -97,6 +97,12 @@ function OmniVaultShell({
     } catch (e) {
       message.error(`读取文件详情失败: ${String(e)}`);
     }
+  };
+
+  const handleSpotlightSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setActiveQuery(searchInput.trim());
+    setTab("search");
   };
 
   const toggleWorker = async () => {
@@ -109,161 +115,239 @@ function OmniVaultShell({
   const queuedJobs = overview?.jobs?.queued || 0;
 
   return (
-    <Layout style={{ minHeight: "100vh" }}>
-      <Sider
-        collapsible
-        collapsed={collapsed}
-        onCollapse={setCollapsed}
-        width={236}
-        theme={isDark ? "dark" : "light"}
+    <div style={{ display: "flex", minHeight: "100vh", background: "var(--ov-bg)" }}>
+      {/* Frosted macOS Finder Sidebar */}
+      <aside
+        className="ov-sidebar"
         style={{
-          borderRight: isDark ? "1px solid rgba(148,163,184,0.12)" : "1px solid #e2e8f0",
+          width: 244,
+          flexShrink: 0,
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          padding: "18px 14px",
+          position: "sticky",
+          top: 0,
+          height: "100vh",
         }}
       >
-        {/* Brand */}
-        <div
-          style={{
-            height: 64,
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            padding: collapsed ? "0 20px" : "0 20px",
-            borderBottom: isDark ? "1px solid rgba(148,163,184,0.1)" : "1px solid #f1f5f9",
-          }}
-        >
+        <div>
+          {/* Brand */}
           <div
             style={{
-              width: 34,
-              height: 34,
-              borderRadius: 10,
-              background: "linear-gradient(135deg, #6366f1, #06b6d4)",
               display: "flex",
               alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              color: "#fff",
-              fontSize: 18,
+              gap: 11,
+              padding: "6px 10px 22px",
             }}
           >
-            <HddOutlined />
-          </div>
-          {!collapsed && (
-            <div style={{ lineHeight: 1.2 }}>
-              <div style={{ fontWeight: 700, fontSize: 16, letterSpacing: "-0.02em" }}>OmniVault</div>
-              <Text type="secondary" style={{ fontSize: 11 }}>
-                NAS 多模态整理引擎
-              </Text>
+            <div
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: "linear-gradient(145deg, #0071e3, #5e5ce6)",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#fff",
+                fontSize: 17,
+                boxShadow: "0 4px 12px rgba(0, 113, 227, 0.28)",
+              }}
+            >
+              <HddOutlined />
             </div>
-          )}
+            <div style={{ lineHeight: 1.15 }}>
+              <div style={{ fontWeight: 700, fontSize: 16, letterSpacing: "-0.025em" }}>
+                OmniVault
+              </div>
+              <div style={{ fontSize: 11, color: "var(--ov-text-tertiary)", marginTop: 2 }}>
+                智能磁盘空间与多模态库
+              </div>
+            </div>
+          </div>
+
+          {/* Navigation */}
+          <nav style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            {NAV_ITEMS.map((item) => (
+              <button
+                key={item.key}
+                className={`ov-nav-item ${tab === item.key ? "active" : ""}`}
+                onClick={() => setTab(item.key)}
+              >
+                <span style={{ fontSize: 16, display: "inline-flex" }}>{item.icon}</span>
+                <span>{item.label}</span>
+              </button>
+            ))}
+          </nav>
         </div>
 
-        <Menu
-          mode="inline"
-          selectedKeys={[tab]}
-          onClick={({ key }) => setTab(key as TabKey)}
-          style={{ borderRight: 0, marginTop: 8 }}
-          items={[
-            { key: "dashboard", icon: <DashboardOutlined />, label: "存储概览" },
-            { key: "search", icon: <SearchOutlined />, label: "语义检索" },
-            { key: "roots", icon: <FolderOpenOutlined />, label: "NAS 目录" },
-            { key: "duplicates", icon: <CopyOutlined />, label: "重复分析" },
-            { key: "providers", icon: <ClusterOutlined />, label: "AI 算力节点" },
-          ]}
-        />
-
-        {!collapsed && (
-          <div
-            style={{
-              position: "absolute",
-              bottom: 58,
-              left: 14,
-              right: 14,
-              padding: 12,
-              borderRadius: 10,
-              background: isDark ? "rgba(30, 41, 59, 0.6)" : "#f8fafc",
-              border: isDark ? "1px solid rgba(148,163,184,0.14)" : "1px solid #e2e8f0",
-            }}
-          >
-            <Space direction="vertical" size={8} style={{ width: "100%" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  <DatabaseOutlined /> 数据库
-                </Text>
-                <Tag color="geekblue" style={{ marginInlineEnd: 0, textTransform: "uppercase" }}>
-                  {health?.db_backend || "..."}
-                </Tag>
-              </div>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  排队任务
-                </Text>
-                <Badge count={queuedJobs} showZero color={queuedJobs > 0 ? "#f59e0b" : "#10b981"} />
-              </div>
-              <Button
-                block
-                size="small"
-                icon={health?.worker_paused ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
-                onClick={toggleWorker}
-              >
-                {health?.worker_paused ? "恢复后台索引" : "暂停后台索引"}
-              </Button>
-            </Space>
-          </div>
-        )}
-      </Sider>
-
-      <Layout>
-        <Header
+        {/* Bottom System Status Card */}
+        <div
           style={{
-            padding: "0 24px",
+            padding: 14,
+            borderRadius: 14,
+            background: "var(--ov-surface)",
+            border: "1px solid var(--ov-border)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 10,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+            <span style={{ color: "var(--ov-text-secondary)", display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <DatabaseOutlined /> 存储引擎
+            </span>
+            <span
+              style={{
+                fontWeight: 600,
+                fontSize: 11,
+                textTransform: "uppercase",
+                color: "var(--ov-accent)",
+              }}
+            >
+              {health?.db_backend || "..."}
+            </span>
+          </div>
+
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
+            <span style={{ color: "var(--ov-text-secondary)" }}>后台索引队列</span>
+            <span className="ov-tabular" style={{ fontWeight: 600 }}>
+              {queuedJobs}
+            </span>
+          </div>
+
+          <Button
+            block
+            shape="round"
+            size="small"
+            icon={health?.worker_paused ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
+            onClick={toggleWorker}
+          >
+            {health?.worker_paused ? "恢复索引" : "暂停索引"}
+          </Button>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
+        {/* Frosted Google Drive / Spotlight Top Bar */}
+        <header
+          className="ov-glass-bar"
+          style={{
+            height: 66,
+            padding: "0 28px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            background: isDark ? "#0f172a" : "#ffffff",
-            borderBottom: isDark ? "1px solid rgba(148,163,184,0.12)" : "1px solid #e2e8f0",
+            gap: 20,
+            position: "sticky",
+            top: 0,
+            zIndex: 20,
           }}
         >
-          <Title level={4} style={{ margin: 0 }}>
-            {PAGE_TITLES[tab]}
-          </Title>
+          <form onSubmit={handleSpotlightSubmit} style={{ flex: 1, maxWidth: 580 }}>
+            <div className="ov-spotlight-input">
+              <SearchOutlined style={{ color: "var(--ov-text-tertiary)", fontSize: 15 }} />
+              <input
+                ref={searchRef}
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="搜索照片画面、文档内容、OCR 文字或文件名..."
+              />
+              {searchInput ? (
+                <CloseCircleFilled
+                  onClick={() => {
+                    setSearchInput("");
+                    setActiveQuery("");
+                  }}
+                  style={{ color: "var(--ov-text-tertiary)", cursor: "pointer", fontSize: 14 }}
+                />
+              ) : (
+                <kbd
+                  style={{
+                    fontSize: 11,
+                    padding: "2px 6px",
+                    borderRadius: 6,
+                    border: "1px solid var(--ov-border-strong)",
+                    color: "var(--ov-text-tertiary)",
+                    fontFamily: "inherit",
+                  }}
+                >
+                  ⌘K
+                </kbd>
+              )}
+            </div>
+          </form>
 
-          <Space size="middle">
-            <Tag
-              color={health?.worker_paused ? "warning" : "processing"}
-              style={{ marginInlineEnd: 0 }}
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 6,
+                fontSize: 12.5,
+                color: "var(--ov-text-secondary)",
+                padding: "5px 12px",
+                borderRadius: 999,
+                background: "var(--ov-surface-2)",
+                border: "1px solid var(--ov-border)",
+              }}
             >
-              {health?.worker_paused ? "后台索引已暂停" : `索引服务运行中 · 队列 ${queuedJobs}`}
-            </Tag>
-            <Tooltip title="手动刷新">
-              <Button icon={<ReloadOutlined />} onClick={refreshAll} />
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: "50%",
+                  background: health?.worker_paused ? "#f59e0b" : "#10b981",
+                }}
+              />
+              {health?.worker_paused ? "索引已暂停" : "服务运行中"}
+            </span>
+
+            <Tooltip title="刷新数据">
+              <Button shape="circle" icon={<ReloadOutlined />} onClick={refreshAll} />
             </Tooltip>
-            <Tooltip title={isDark ? "切换浅色主题" : "切换深色主题"}>
+
+            <Tooltip title={isDark ? "切换浅色外观" : "切换深色外观"}>
               <Button
-                icon={isDark ? <BulbFilled style={{ color: "#facc15" }} /> : <BulbOutlined />}
+                shape="circle"
+                icon={isDark ? <SunOutlined /> : <MoonOutlined />}
                 onClick={onToggleTheme}
               />
             </Tooltip>
-          </Space>
-        </Header>
+          </div>
+        </header>
 
-        <Content style={{ padding: 24, maxWidth: 1440, width: "100%", margin: "0 auto" }}>
+        {/* Main Scrollable Canvas */}
+        <main style={{ flex: 1, padding: "28px 32px 48px", maxWidth: 1320, width: "100%", margin: "0 auto" }}>
           {tab === "dashboard" && (
-            <DashboardPage overview={overview} onSelectFile={handleOpenFile} />
+            <DashboardPage
+              overview={overview}
+              onSelectFile={handleOpenFile}
+              onNavigate={(t) => setTab(t)}
+            />
           )}
-          {tab === "search" && <SearchPage onSelectFile={handleOpenFile} />}
+          {tab === "search" && (
+            <SearchPage searchQuery={activeQuery} onSelectFile={handleOpenFile} />
+          )}
           {tab === "roots" && <RootsPage roots={roots} onRefresh={refreshAll} />}
           {tab === "duplicates" && <DuplicatesPage />}
           {tab === "providers" && <ProvidersPage providers={providers} onRefresh={refreshAll} />}
-        </Content>
-      </Layout>
+        </main>
+      </div>
 
       <FileDetailDrawer file={selectedFile} onClose={() => setSelectedFile(null)} />
-    </Layout>
+    </div>
   );
 }
 
 export default function App() {
-  const [isDark, setIsDark] = useState(true);
+  const [isDark, setIsDark] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  }, [isDark]);
 
   return (
     <ConfigProvider
@@ -271,21 +355,21 @@ export default function App() {
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: "#6366f1",
-          borderRadius: 10,
+          colorPrimary: isDark ? "#2997ff" : "#0071e3",
+          borderRadius: 12,
+          fontFamily:
+            '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif',
           ...(isDark
             ? {
-                colorBgBase: "#0b1120",
-                colorBgContainer: "#111827",
-                colorBgElevated: "#1e293b",
+                colorBgBase: "#000000",
+                colorBgContainer: "#1c1c1e",
+                colorBgElevated: "#242426",
               }
-            : {}),
-        },
-        components: {
-          Layout: {
-            siderBg: isDark ? "#0f172a" : "#ffffff",
-            bodyBg: isDark ? "#0b1120" : "#f1f5f9",
-          },
+            : {
+                colorBgBase: "#f5f5f7",
+                colorBgContainer: "#ffffff",
+                colorBgElevated: "#ffffff",
+              }),
         },
       }}
     >

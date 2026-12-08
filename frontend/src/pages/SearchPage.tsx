@@ -1,22 +1,23 @@
 import React, { useEffect, useState } from "react";
-import { Card, Col, Empty, Input, Row, Space, Spin, Tag, Typography } from "antd";
+import { Empty, Segmented, Spin, Typography } from "antd";
 import {
+  AppstoreOutlined,
   CodeOutlined,
   FileImageOutlined,
   FileOutlined,
   FileTextOutlined,
   FileZipOutlined,
   ReadOutlined,
-  SearchOutlined,
   SoundOutlined,
+  UnorderedListOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
 import { SearchHit, api, formatBytes } from "../api";
-import { CATEGORY_META } from "../components/FileDetailDrawer";
+import { CATEGORY_STYLE } from "../components/FileDetailDrawer";
 
-const { Paragraph, Text } = Typography;
+const { Paragraph } = Typography;
 
-const CATEGORY_LIST = [
+const CATEGORY_PILLS = [
   { key: "", label: "全部" },
   { key: "image", label: "图片" },
   { key: "video", label: "视频" },
@@ -28,163 +29,295 @@ const CATEGORY_LIST = [
   { key: "other", label: "其他" },
 ];
 
-function CategoryPlaceholder({ category }: { category: string }) {
-  const style = { fontSize: 38, opacity: 0.55 };
-  const icon =
-    category === "image" ? <FileImageOutlined style={style} /> :
-    category === "video" ? <VideoCameraOutlined style={style} /> :
-    category === "audio" ? <SoundOutlined style={style} /> :
-    category === "document" ? <FileTextOutlined style={style} /> :
-    category === "ebook" ? <ReadOutlined style={style} /> :
-    category === "code" ? <CodeOutlined style={style} /> :
-    category === "archive" ? <FileZipOutlined style={style} /> :
-    <FileOutlined style={style} />;
-
-  return (
-    <div
-      style={{
-        height: 150,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "linear-gradient(135deg, rgba(99,102,241,0.12), rgba(6,182,212,0.08))",
-      }}
-    >
-      {icon}
-    </div>
-  );
+function MediaIcon({ category, size = 34 }: { category: string; size?: number }) {
+  const meta = CATEGORY_STYLE[category] || CATEGORY_STYLE.other;
+  const style = { fontSize: size, color: meta.color };
+  if (category === "image") return <FileImageOutlined style={style} />;
+  if (category === "video") return <VideoCameraOutlined style={style} />;
+  if (category === "audio") return <SoundOutlined style={style} />;
+  if (category === "document") return <FileTextOutlined style={style} />;
+  if (category === "ebook") return <ReadOutlined style={style} />;
+  if (category === "code") return <CodeOutlined style={style} />;
+  if (category === "archive") return <FileZipOutlined style={style} />;
+  return <FileOutlined style={style} />;
 }
 
 interface Props {
+  searchQuery: string;
   onSelectFile: (fileId: number) => void;
 }
 
-export const SearchPage: React.FC<Props> = ({ onSelectFile }) => {
-  const [query, setQuery] = useState("");
+export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
   const [category, setCategory] = useState("");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
 
-  const runSearch = async (q: string, cat: string) => {
-    setLoading(true);
-    try {
-      const res = await api.search(q, cat);
-      setHits(res.items);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   useEffect(() => {
-    runSearch(query, category);
-  }, [category]);
+    let cancelled = false;
+    setLoading(true);
+    api
+      .search(searchQuery, category)
+      .then((res) => {
+        if (!cancelled) setHits(res.items);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [searchQuery, category]);
 
   return (
-    <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-      <Card bordered={false}>
-        <Space direction="vertical" size="middle" style={{ width: "100%" }}>
-          <Input.Search
-            size="large"
-            allowClear
-            enterButton={<Space><SearchOutlined />智能检索</Space>}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onSearch={(val) => runSearch(val, category)}
-            placeholder="输入自然语言、OCR 文字、文件名或标签（如：海边日落照片 / 2026 合同 / 架构文档）..."
-          />
-          <Space size={[8, 8]} wrap>
-            {CATEGORY_LIST.map((c) => (
-              <Tag.CheckableTag
-                key={c.key || "all"}
-                checked={category === c.key}
-                onChange={() => setCategory(c.key)}
-                style={{
-                  padding: "3px 12px",
-                  borderRadius: 999,
-                  border: category === c.key ? "1px solid #6366f1" : "1px solid rgba(148,163,184,0.2)",
-                }}
-              >
-                {c.label}
-              </Tag.CheckableTag>
-            ))}
-          </Space>
-        </Space>
-      </Card>
+    <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+      {/* Header + Filter Pills + View Switcher */}
+      <div
+        style={{
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "flex-end",
+          flexWrap: "wrap",
+          gap: 14,
+        }}
+      >
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+            {searchQuery ? `“${searchQuery}” 的检索结果` : "浏览与语义检索"}
+          </h1>
+          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+            共找到 {hits.length} 个文件 · 支持自然语言、OCR 文字与标签混合检索
+          </p>
+        </div>
 
+        <Segmented
+          value={viewMode}
+          onChange={(v) => setViewMode(v as "grid" | "list")}
+          options={[
+            { value: "grid", icon: <AppstoreOutlined />, label: "网格" },
+            { value: "list", icon: <UnorderedListOutlined />, label: "列表" },
+          ]}
+        />
+      </div>
+
+      {/* Category Pills */}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+        {CATEGORY_PILLS.map((c) => (
+          <button
+            key={c.key || "all"}
+            className={`ov-pill ${category === c.key ? "active" : ""}`}
+            onClick={() => setCategory(c.key)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Results */}
       <Spin spinning={loading}>
         {hits.length === 0 ? (
-          <Card bordered={false}>
-            <Empty description="没有找到匹配的文件，尝试更换关键词或先扫描 NAS 目录" />
-          </Card>
-        ) : (
-          <Row gutter={[16, 16]}>
+          <div className="ov-card" style={{ padding: "56px 24px" }}>
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description="没有匹配的文件，可尝试在顶部搜索框输入自然语言，或先扫描 NAS 目录"
+            />
+          </div>
+        ) : viewMode === "grid" ? (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))",
+              gap: 18,
+            }}
+          >
             {hits.map((h) => {
-              const meta = CATEGORY_META[h.category] || CATEGORY_META.other;
+              const meta = CATEGORY_STYLE[h.category] || CATEGORY_STYLE.other;
               return (
-                <Col xs={24} sm={12} md={8} xl={6} key={h.file_id}>
-                  <Card
-                    hoverable
-                    bordered={false}
-                    className="ov-file-card"
-                    onClick={() => onSelectFile(h.file_id)}
-                    cover={
-                      h.has_thumb ? (
+                <div
+                  key={h.file_id}
+                  className="ov-media-card"
+                  onClick={() => onSelectFile(h.file_id)}
+                >
+                  <div
+                    style={{
+                      height: 164,
+                      overflow: "hidden",
+                      position: "relative",
+                      background: meta.bg,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                    }}
+                  >
+                    {h.has_thumb ? (
+                      <img
+                        src={`/api/files/${h.file_id}/thumb`}
+                        alt={h.filename}
+                        style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                      />
+                    ) : (
+                      <MediaIcon category={h.category} size={40} />
+                    )}
+                    {h.match_type !== "lexical" && (
+                      <span
+                        style={{
+                          position: "absolute",
+                          top: 10,
+                          right: 10,
+                          fontSize: 11,
+                          fontWeight: 600,
+                          padding: "3px 9px",
+                          borderRadius: 999,
+                          background: "rgba(0, 0, 0, 0.58)",
+                          color: "#fff",
+                          backdropFilter: "blur(8px)",
+                        }}
+                      >
+                        {h.match_type === "hybrid" ? "混合命中" : "语义命中"}
+                      </span>
+                    )}
+                  </div>
+
+                  <div style={{ padding: "14px 16px" }}>
+                    <div
+                      style={{
+                        fontSize: 14,
+                        fontWeight: 600,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {h.filename}
+                    </div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "var(--ov-text-tertiary)",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                        marginTop: 2,
+                      }}
+                    >
+                      {h.rel_path}
+                    </div>
+                    {h.summary && (
+                      <Paragraph
+                        ellipsis={{ rows: 2 }}
+                        style={{
+                          fontSize: 12.5,
+                          color: "var(--ov-text-secondary)",
+                          margin: "8px 0 0",
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        {h.summary}
+                      </Paragraph>
+                    )}
+                    <div
+                      style={{
+                        display: "flex",
+                        justifyContent: "space-between",
+                        alignItems: "center",
+                        marginTop: 12,
+                        fontSize: 11.5,
+                        color: "var(--ov-text-tertiary)",
+                      }}
+                    >
+                      <span style={{ color: meta.color, fontWeight: 600 }}>{meta.label}</span>
+                      <span className="ov-tabular">{formatBytes(h.size)}</span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="ov-card" style={{ overflow: "hidden" }}>
+            {hits.map((h) => {
+              const meta = CATEGORY_STYLE[h.category] || CATEGORY_STYLE.other;
+              return (
+                <div
+                  key={h.file_id}
+                  className="ov-list-row clickable"
+                  onClick={() => onSelectFile(h.file_id)}
+                >
+                  <div style={{ display: "flex", alignItems: "center", gap: 14, minWidth: 0, flex: 1 }}>
+                    <div
+                      style={{
+                        width: 42,
+                        height: 42,
+                        borderRadius: 10,
+                        overflow: "hidden",
+                        background: meta.bg,
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {h.has_thumb ? (
                         <img
                           src={`/api/files/${h.file_id}/thumb`}
                           alt={h.filename}
-                          style={{ height: 150, objectFit: "cover" }}
+                          style={{ width: "100%", height: "100%", objectFit: "cover" }}
                         />
                       ) : (
-                        <CategoryPlaceholder category={h.category} />
-                      )
-                    }
-                    styles={{ body: { padding: 14 } }}
-                  >
-                    <Space direction="vertical" size={6} style={{ width: "100%" }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                        <Text strong ellipsis style={{ flex: 1 }}>
-                          {h.filename}
-                        </Text>
-                        <Tag color={meta.color} style={{ marginInlineEnd: 0 }}>
-                          {meta.label}
-                        </Tag>
-                      </div>
-                      <Text type="secondary" ellipsis style={{ fontSize: 11 }}>
-                        {h.rel_path}
-                      </Text>
-                      {h.summary && (
-                        <Paragraph
-                          type="secondary"
-                          ellipsis={{ rows: 2 }}
-                          style={{ fontSize: 12, marginBottom: 0 }}
-                        >
-                          {h.summary}
-                        </Paragraph>
+                        <MediaIcon category={h.category} size={20} />
                       )}
-                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingTop: 4 }}>
-                        <Text type="secondary" style={{ fontSize: 11 }}>
-                          {formatBytes(h.size)}
-                        </Text>
-                        {h.match_type === "hybrid" && <Tag color="purple">混合命中</Tag>}
-                        {h.match_type === "semantic" && <Tag color="geekblue">语义命中</Tag>}
+                    </div>
+                    <div style={{ minWidth: 0, flex: 1, paddingRight: 16 }}>
+                      <div
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 600,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {h.filename}
                       </div>
-                      {h.tags.length > 0 && (
-                        <Space size={[4, 4]} wrap>
-                          {h.tags.slice(0, 4).map((t) => (
-                            <Tag key={t} style={{ fontSize: 11, marginInlineEnd: 0 }}>
-                              #{t}
-                            </Tag>
-                          ))}
-                        </Space>
-                      )}
-                    </Space>
-                  </Card>
-                </Col>
+                      <div
+                        style={{
+                          fontSize: 12,
+                          color: "var(--ov-text-secondary)",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                          whiteSpace: "nowrap",
+                        }}
+                      >
+                        {h.summary || h.rel_path}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", gap: 14, flexShrink: 0 }}>
+                    <span
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: 600,
+                        padding: "2px 10px",
+                        borderRadius: 999,
+                        color: meta.color,
+                        background: meta.bg,
+                      }}
+                    >
+                      {meta.label}
+                    </span>
+                    <span
+                      className="ov-tabular"
+                      style={{ fontSize: 13, color: "var(--ov-text-secondary)", minWidth: 70, textAlign: "right" }}
+                    >
+                      {formatBytes(h.size)}
+                    </span>
+                  </div>
+                </div>
               );
             })}
-          </Row>
+          </div>
         )}
       </Spin>
-    </Space>
+    </div>
   );
 };

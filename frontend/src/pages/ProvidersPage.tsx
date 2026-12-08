@@ -2,9 +2,7 @@ import React, { useState } from "react";
 import {
   App as AntApp,
   Button,
-  Card,
   Col,
-  Descriptions,
   Empty,
   Form,
   Input,
@@ -14,7 +12,6 @@ import {
   Row,
   Space,
   Switch,
-  Tag,
   Typography,
 } from "antd";
 import {
@@ -38,6 +35,7 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [testingId, setTestingId] = useState<number | null>(null);
+  const [latencies, setLatencies] = useState<Record<number, { ok: boolean; ms: number }>>({});
   const [form] = Form.useForm();
 
   const openPreset = (type: "dgx" | "cloud") => {
@@ -88,6 +86,7 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
     setTestingId(p.id);
     try {
       const res = await api.testProvider(p.id);
+      setLatencies((prev) => ({ ...prev, [p.id]: { ok: res.ok, ms: res.latency_ms } }));
       if (res.ok) {
         notification.success({
           message: `${p.name} 连接正常 (${res.latency_ms} ms)`,
@@ -105,88 +104,171 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
   };
 
   return (
-    <Space direction="vertical" size="large" style={{ width: "100%" }}>
-      <Card
-        bordered={false}
-        title="AI 算力节点管理（DGX Spark / 外部 OpenAI 兼容服务）"
-        extra={
-          <Space>
-            <Button type="primary" icon={<ThunderboltOutlined />} onClick={() => openPreset("dgx")}>
-              添加 DGX Spark 预设
-            </Button>
-            <Button icon={<PlusOutlined />} onClick={() => openPreset("cloud")}>
-              添加云端 API
-            </Button>
-          </Space>
-        }
-      >
-        {providers.length === 0 ? (
-          <Empty description="尚未配置任何 AI 算力节点，请点击右上角添加 DGX Spark 或云端 API" />
-        ) : (
-          <Row gutter={[16, 16]}>
-            {providers.map((p) => (
-              <Col xs={24} lg={12} key={p.id}>
-                <Card
-                  type="inner"
-                  title={
-                    <Space>
-                      {p.is_local ? (
-                        <ThunderboltOutlined style={{ color: "#10b981" }} />
-                      ) : (
-                        <CloudOutlined style={{ color: "#38bdf8" }} />
-                      )}
-                      <span>{p.name}</span>
-                      <Tag color={p.is_local ? "green" : "blue"}>
-                        {p.is_local ? "本地私有" : "外部云端"}
-                      </Tag>
-                    </Space>
-                  }
-                  extra={
-                    <Space>
-                      <Button
-                        size="small"
-                        icon={<ApiOutlined />}
-                        loading={testingId === p.id}
-                        onClick={() => handleTest(p)}
-                      >
-                        测试连通性
-                      </Button>
-                      <Popconfirm
-                        title="确认删除该 AI 算力节点？"
-                        onConfirm={async () => {
-                          await api.deleteProvider(p.id);
-                          message.success("已删除节点");
-                          await onRefresh();
+    <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+            AI 算力节点
+          </h1>
+          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+            统一 OpenAI 兼容协议，支持本地 Nvidia DGX Spark 私有算力与外部云端大模型协同
+          </p>
+        </div>
+        <Space>
+          <Button shape="round" size="large" icon={<PlusOutlined />} onClick={() => openPreset("cloud")}>
+            云端 API
+          </Button>
+          <Button
+            type="primary"
+            shape="round"
+            size="large"
+            icon={<ThunderboltOutlined />}
+            onClick={() => openPreset("dgx")}
+          >
+            添加 DGX Spark
+          </Button>
+        </Space>
+      </div>
+
+      {providers.length === 0 ? (
+        <div className="ov-card" style={{ padding: 56 }}>
+          <Empty description="尚未配置任何 AI 算力节点" />
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(400px, 1fr))",
+            gap: 18,
+          }}
+        >
+          {providers.map((p) => {
+            const ping = latencies[p.id];
+            return (
+              <div key={p.id} className="ov-card ov-card-hover" style={{ padding: 22 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                    <div
+                      style={{
+                        width: 44,
+                        height: 44,
+                        borderRadius: 12,
+                        background: p.is_local ? "rgba(16, 185, 129, 0.12)" : "rgba(0, 113, 227, 0.12)",
+                        color: p.is_local ? "#10b981" : "#0071e3",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "center",
+                        fontSize: 20,
+                      }}
+                    >
+                      {p.is_local ? <ThunderboltOutlined /> : <CloudOutlined />}
+                    </div>
+                    <div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontSize: 16, fontWeight: 600 }}>{p.name}</span>
+                        <span
+                          style={{
+                            fontSize: 11,
+                            fontWeight: 600,
+                            padding: "2px 8px",
+                            borderRadius: 999,
+                            background: p.is_local ? "rgba(16, 185, 129, 0.12)" : "rgba(0, 113, 227, 0.12)",
+                            color: p.is_local ? "#10b981" : "#0071e3",
+                          }}
+                        >
+                          {p.is_local ? "本地私有" : "外部云端"}
+                        </span>
+                      </div>
+                      <Text
+                        copyable
+                        style={{
+                          fontSize: 12,
+                          color: "var(--ov-text-tertiary)",
+                          fontFamily: "ui-monospace, Menlo, monospace",
                         }}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />} />
-                      </Popconfirm>
-                    </Space>
-                  }
-                >
-                  <Descriptions size="small" column={2}>
-                    <Descriptions.Item label="Base URL" span={2}>
-                      <Text code copyable style={{ fontSize: 12 }}>
                         {p.base_url}
                       </Text>
-                    </Descriptions.Item>
-                    <Descriptions.Item label="VLM 模型">
-                      {p.vlm_model ? <Tag color="purple">{p.vlm_model}</Tag> : "-"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="Embedding 模型">
-                      {p.embedding_model ? <Tag color="cyan">{p.embedding_model}</Tag> : "-"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="ASR 模型">
-                      {p.asr_model ? <Tag color="magenta">{p.asr_model}</Tag> : "-"}
-                    </Descriptions.Item>
-                    <Descriptions.Item label="最大并发">{p.max_concurrency}</Descriptions.Item>
-                  </Descriptions>
-                </Card>
-              </Col>
-            ))}
-          </Row>
-        )}
-      </Card>
+                    </div>
+                  </div>
+
+                  <Popconfirm
+                    title="删除该算力节点？"
+                    onConfirm={async () => {
+                      await api.deleteProvider(p.id);
+                      message.success("已删除节点");
+                      await onRefresh();
+                    }}
+                  >
+                    <Button type="text" danger icon={<DeleteOutlined />} />
+                  </Popconfirm>
+                </div>
+
+                {/* Model capability chips */}
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: 10,
+                    marginTop: 18,
+                    padding: 14,
+                    borderRadius: 12,
+                    background: "var(--ov-surface-2)",
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--ov-text-tertiary)" }}>VLM / LLM 模型</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>
+                      {p.vlm_model || p.llm_model || "未配置"}
+                    </div>
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 11, color: "var(--ov-text-tertiary)" }}>Embedding 模型</div>
+                    <div style={{ fontSize: 13, fontWeight: 600, marginTop: 2 }}>
+                      {p.embedding_model || "未配置"}
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "center",
+                    marginTop: 16,
+                  }}
+                >
+                  <span style={{ fontSize: 12, color: "var(--ov-text-tertiary)" }}>
+                    最大并发 {p.max_concurrency}
+                    {ping && (
+                      <span
+                        className="ov-tabular"
+                        style={{
+                          marginLeft: 10,
+                          color: ping.ok ? "#10b981" : "#ef4444",
+                          fontWeight: 600,
+                        }}
+                      >
+                        ● {ping.ok ? `${ping.ms} ms` : "连接失败"}
+                      </span>
+                    )}
+                  </span>
+
+                  <Button
+                    shape="round"
+                    size="small"
+                    icon={<ApiOutlined />}
+                    loading={testingId === p.id}
+                    onClick={() => handleTest(p)}
+                  >
+                    测试连通性
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       <Modal
         title="配置 AI 算力节点"
@@ -194,18 +276,18 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
         onCancel={() => setOpen(false)}
         onOk={handleSave}
         confirmLoading={submitting}
-        width={560}
+        width={540}
         okText="保存节点"
       >
         <Form form={form} layout="vertical">
           <Row gutter={12}>
-            <Col span={12}>
+            <Col span={14}>
               <Form.Item name="name" label="节点名称" rules={[{ required: true }]}>
                 <Input />
               </Form.Item>
             </Col>
-            <Col span={12}>
-              <Form.Item name="max_concurrency" label="最大并发数">
+            <Col span={10}>
+              <Form.Item name="max_concurrency" label="最大并发">
                 <InputNumber min={1} max={32} style={{ width: "100%" }} />
               </Form.Item>
             </Col>
@@ -219,7 +301,7 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
           <Row gutter={12}>
             <Col span={12}>
               <Form.Item name="vlm_model" label="VLM 图文模型">
-                <Input placeholder="qwen3.8-27b / omnivault-vlm" />
+                <Input placeholder="qwen3.8-27b" />
               </Form.Item>
             </Col>
             <Col span={12}>
@@ -230,7 +312,7 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
           </Row>
           <Row gutter={12}>
             <Col span={12}>
-              <Form.Item name="embedding_model" label="Embedding 向量模型">
+              <Form.Item name="embedding_model" label="Embedding 模型">
                 <Input placeholder="omnivault-embed" />
               </Form.Item>
             </Col>
@@ -245,6 +327,6 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
           </Form.Item>
         </Form>
       </Modal>
-    </Space>
+    </div>
   );
 };

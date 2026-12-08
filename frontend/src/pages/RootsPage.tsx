@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import {
   App as AntApp,
   Button,
-  Card,
+  Empty,
   Form,
   Input,
   Modal,
@@ -10,24 +10,20 @@ import {
   Radio,
   Select,
   Space,
-  Table,
-  Tag,
-  Typography,
 } from "antd";
 import {
   DeleteOutlined,
   FolderAddOutlined,
-  SafetyCertificateOutlined,
+  HddOutlined,
+  LockOutlined,
   SyncOutlined,
 } from "@ant-design/icons";
 import { WatchedRoot, api } from "../api";
 
-const { Text } = Typography;
-
-const PRIVACY_LABELS: Record<string, { label: string; color: string }> = {
-  local_only: { label: "仅本地 DGX", color: "green" },
-  local_preferred: { label: "优先本地", color: "cyan" },
-  cloud_preferred: { label: "优先云端", color: "blue" },
+const PRIVACY_TEXT: Record<string, string> = {
+  local_only: "仅本地 DGX",
+  local_preferred: "优先本地",
+  cloud_preferred: "优先云端",
 };
 
 interface Props {
@@ -77,67 +73,132 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
   };
 
   return (
-    <Card
-      bordered={false}
-      title="NAS 存储目录管理"
-      extra={
-        <Button type="primary" icon={<FolderAddOutlined />} onClick={() => setOpen(true)}>
-          添加 NAS 目录
+    <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+            NAS 存储目录
+          </h1>
+          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+            默认采用只读（RO）与仅本地隐私策略，保护 Unraid 数据安全与阵列休眠
+          </p>
+        </div>
+        <Button
+          type="primary"
+          shape="round"
+          size="large"
+          icon={<FolderAddOutlined />}
+          onClick={() => setOpen(true)}
+        >
+          添加目录
         </Button>
-      }
-    >
-      <Table
-        rowKey="id"
-        dataSource={roots}
-        pagination={false}
-        columns={[
-          {
-            title: "名称",
-            dataIndex: "name",
-            render: (name: string) => <Text strong>{name}</Text>,
-          },
-          {
-            title: "容器内挂载路径",
-            dataIndex: "path",
-            render: (p: string) => <Text code>{p}</Text>,
-          },
-          {
-            title: "权限模式",
-            dataIndex: "access_mode",
-            width: 100,
-            render: (m: string) => (
-              <Tag color={m === "ro" ? "default" : "warning"}>{m === "ro" ? "只读 RO" : "可写 RW"}</Tag>
-            ),
-          },
-          {
-            title: "AI 隐私策略",
-            dataIndex: "privacy_policy",
-            width: 150,
-            render: (p: string) => {
-              const meta = PRIVACY_LABELS[p] || { label: p, color: "default" };
-              return (
-                <Tag icon={<SafetyCertificateOutlined />} color={meta.color}>
-                  {meta.label}
-                </Tag>
-              );
-            },
-          },
-          {
-            title: "上次扫描时间",
-            dataIndex: "last_scanned_at",
-            width: 180,
-            render: (t: string | null) =>
-              t ? new Date(t).toLocaleString("zh-CN") : <Text type="secondary">尚未扫描</Text>,
-          },
-          {
-            title: "操作",
-            width: 190,
-            align: "right",
-            render: (_: unknown, r: WatchedRoot) => (
-              <Space>
+      </div>
+
+      {roots.length === 0 ? (
+        <div className="ov-card" style={{ padding: 56 }}>
+          <Empty description="尚未接入任何 NAS 目录，点击右上角添加" />
+        </div>
+      ) : (
+        <div
+          style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fill, minmax(360px, 1fr))",
+            gap: 16,
+          }}
+        >
+          {roots.map((r) => (
+            <div key={r.id} className="ov-card ov-card-hover" style={{ padding: 22 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: "var(--ov-accent-soft)",
+                      color: "var(--ov-accent)",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 20,
+                    }}
+                  >
+                    <HddOutlined />
+                  </div>
+                  <div>
+                    <div style={{ fontSize: 16, fontWeight: 600 }}>{r.name}</div>
+                    <div
+                      style={{
+                        fontSize: 12,
+                        color: "var(--ov-text-tertiary)",
+                        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                        marginTop: 2,
+                      }}
+                    >
+                      {r.path}
+                    </div>
+                  </div>
+                </div>
+
+                <Popconfirm
+                  title="移除目录记录？"
+                  description="仅清除 OmniVault 索引，不会删除 NAS 原始文件。"
+                  onConfirm={async () => {
+                    await api.deleteRoot(r.id);
+                    message.success("已移除目录");
+                    await onRefresh();
+                  }}
+                >
+                  <Button type="text" danger icon={<DeleteOutlined />} />
+                </Popconfirm>
+              </div>
+
+              <div
+                style={{
+                  display: "flex",
+                  flexWrap: "wrap",
+                  gap: 8,
+                  marginTop: 18,
+                  paddingTop: 16,
+                  borderTop: "1px solid var(--ov-border)",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                }}
+              >
+                <Space size={8}>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      padding: "3px 10px",
+                      borderRadius: 999,
+                      background: "var(--ov-surface-2)",
+                      color: "var(--ov-text-secondary)",
+                    }}
+                  >
+                    {r.access_mode === "ro" ? "只读 RO" : "可写 RW"}
+                  </span>
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 600,
+                      padding: "3px 10px",
+                      borderRadius: 999,
+                      background: "rgba(16, 185, 129, 0.12)",
+                      color: "#10b981",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      gap: 4,
+                    }}
+                  >
+                    <LockOutlined style={{ fontSize: 11 }} />
+                    {PRIVACY_TEXT[r.privacy_policy] || r.privacy_policy}
+                  </span>
+                </Space>
+
                 <Button
                   type="primary"
-                  ghost
+                  shape="round"
                   size="small"
                   icon={<SyncOutlined spin={scanningId === r.id} />}
                   loading={scanningId === r.id}
@@ -145,22 +206,15 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
                 >
                   增量扫描
                 </Button>
-                <Popconfirm
-                  title="确认移除该目录记录？"
-                  description="仅移除 OmniVault 索引，不会删除 NAS 原始文件。"
-                  onConfirm={async () => {
-                    await api.deleteRoot(r.id);
-                    message.success("已移除目录");
-                    await onRefresh();
-                  }}
-                >
-                  <Button size="small" danger icon={<DeleteOutlined />} />
-                </Popconfirm>
-              </Space>
-            ),
-          },
-        ]}
-      />
+              </div>
+
+              <div style={{ fontSize: 11.5, color: "var(--ov-text-tertiary)", marginTop: 12 }}>
+                上次扫描：{r.last_scanned_at ? new Date(r.last_scanned_at).toLocaleString("zh-CN") : "尚未扫描"}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <Modal
         title="添加 NAS 存储目录"
@@ -185,14 +239,14 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
           <Form.Item
             name="path"
             label="容器内路径"
-            extra="Unraid /mnt/user 已只读挂载到容器内 /data/user，可直接填子目录如 /data/user/photos"
+            extra="Unraid /mnt/user 已只读挂载到 /data/user，推荐先填单个子目录体验（如 /data/user/photos）"
             rules={[{ required: true, message: "请输入路径" }]}
           >
             <Input placeholder="/data/user/photos" />
           </Form.Item>
           <Form.Item name="access_mode" label="挂载权限">
             <Radio.Group>
-              <Radio.Button value="ro">只读分析 (RO · 推荐)</Radio.Button>
+              <Radio.Button value="ro">只读分析 (RO)</Radio.Button>
               <Radio.Button value="rw">允许整理 (RW)</Radio.Button>
             </Radio.Group>
           </Form.Item>
@@ -207,6 +261,6 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
           </Form.Item>
         </Form>
       </Modal>
-    </Card>
+    </div>
   );
 };
