@@ -1,0 +1,19 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>OmniVault</Name>
+  <Repository>omnivault:latest</Repository>
+  <Registry>https://github.com/ctudoudou/OmniVault</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/ctudoudou/OmniVault</Project>
+  <Overview>OmniVault — 面向 Unraid NAS 的磁盘内容分析、全类型多模态 AI 识别与安全整理系统（默认单容器 Lite 模式）。</Overview>
+  <Category>Tools: MediaApp:Other Productivity:</Category>
+  <WebUI>http://[IP]:[PORT:8780]</WebUI>
+  <Config Name="Web UI Port" Target="8000" Default="8780" Mode="tcp" Description="OmniVault Web UI 与 API 端口" Type="Port" Display="always" Required="true" Mask="false">8780</Config>
+  <Config Name="AppData (NVMe Cache)" Target="/config" Default="/mnt/cache/appdata/omnivault" Mode="rw" Description="数据库与缩略图缓存目录（强烈建议挂载在 NVMe Cache）" Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/appdata/omnivault</Config>
+  <Config Name="NAS Media / Data (Read-Only)" Target="/data/share" Default="/mnt/user/" Mode="ro" Description="待分析的 NAS 目录（默认只读挂载，确保零误删风险）" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/</Config>
+  <Config Name="Database Backend" Target="OMNIVAULT_DB_BACKEND" Default="sqlite" Description="部署形态：sqlite (单容器轻量版) 或 postgres (标准版)" Type="Variable" Display="always" Required="true" Mask="false">sqlite</Config>
+  <Config Name="Worker Concurrency" Target="OMNIVAULT_WORKER_CONCURRENCY" Default="2" Description="后台多模态索引并发数" Type="Variable" Display="advanced" Required="false" Mask="false">2</Config>
+  <Config Name="Timezone" Target="TZ" Default="Asia/Shanghai" Description="时区" Type="Variable" Display="advanced" Required="false" Mask="false">Asia/Shanghai</Config>
+</Container>

@@ -1,0 +1,51 @@
+# ==============================================================================
+# OmniVault — Unraid 部署形态 B：标准编排版 (Standard Mode · PostgreSQL 17 + pgvector)
+# 适合 50 万+ 海量文件、高并发索引与多 Worker 场景
+# ==============================================================================
+name: omnivault-standard
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: omnivault-postgres
+    restart: unless-stopped
+    environment:
+      - TZ=Asia/Shanghai
+      - POSTGRES_USER=${POSTGRES_USER:-omnivault}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-omnivault_change_me}
+      - POSTGRES_DB=${POSTGRES_DB:-omnivault}
+    volumes:
+      # PostgreSQL 数据务必放在 Unraid NVMe Cache
+      - /mnt/cache/appdata/omnivault/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-omnivault} -d ${POSTGRES_DB:-omnivault}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  omnivault:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: omnivault:latest
+    container_name: omnivault
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "${PUID:-99}:${PGID:-100}"
+    ports:
+      - "${OMNIVAULT_PORT:-8780}:8000"
+    environment:
+      - TZ=Asia/Shanghai
+      - OMNIVAULT_DB_BACKEND=postgres
+      - OMNIVAULT_DATABASE_URL=postgresql+asyncpg://${POSTGRES_USER:-omnivault}:${POSTGRES_PASSWORD:-omnivault_change_me}@postgres:5432/${POSTGRES_DB:-omnivault}
+      - OMNIVAULT_CONFIG_DIR=/config
+      - OMNIVAULT_WORKER_CONCURRENCY=4
+    volumes:
+      - /mnt/cache/appdata/omnivault/app:/config
+      # 默认只读挂载，安全分析
+      - /mnt/user/photos:/data/photos:ro
+      - /mnt/user/documents:/data/documents:ro
+    # devices:
+    #   - /dev/dri:/dev/dri

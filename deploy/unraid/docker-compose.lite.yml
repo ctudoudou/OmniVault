@@ -1,0 +1,32 @@
+# ==============================================================================
+# OmniVault — Unraid 部署形态 A：轻量单容器版 (Lite Mode · SQLite + FTS5)
+# 适合个人 NAS / 极简部署，无需额外数据库容器
+# ==============================================================================
+name: omnivault-lite
+
+services:
+  omnivault:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: omnivault:latest
+    container_name: omnivault
+    restart: unless-stopped
+    user: "${PUID:-99}:${PGID:-100}"
+    ports:
+      - "${OMNIVAULT_PORT:-8780}:8000"
+    environment:
+      - TZ=Asia/Shanghai
+      - OMNIVAULT_DB_BACKEND=sqlite
+      - OMNIVAULT_CONFIG_DIR=/config
+      - OMNIVAULT_WORKER_CONCURRENCY=2
+    volumes:
+      # 强烈建议放在 Unraid NVMe Cache（绕过 /mnt/user FUSE 层）
+      - /mnt/cache/appdata/omnivault:/config
+      # 默认以只读 (:ro) 挂载待分析的 NAS 共享目录，零误操作风险
+      # 启用 Phase 3 自动整理功能时再按需改为 :rw
+      - /mnt/user/photos:/data/photos:ro
+      - /mnt/user/documents:/data/documents:ro
+    # 可选：映射 Intel QuickSync 核显用于视频抽帧加速
+    # devices:
+    #   - /dev/dri:/dev/dri
