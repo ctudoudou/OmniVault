@@ -66,17 +66,16 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
 
   const handleScan = async (r: WatchedRoot) => {
     setScanningId(r.id);
-    const hide = message.loading(`正在增量扫描 ${r.name}...`, 0);
     try {
       const res = await api.scanRoot(r.id);
-      hide();
-      message.success(
-        `${r.name} 扫描完成：新增 ${res.added}，更新 ${res.updated}，未变 ${res.unchanged}，移除 ${res.deleted}`
-      );
+      if (res.already_running) {
+        message.info(`${r.name} 正在后台扫描中，可随时关闭网页`);
+      } else {
+        message.success(`已启动 ${r.name} 后台增量扫描，现在可以放心关闭网页`);
+      }
       await onRefresh();
     } catch (e) {
-      hide();
-      message.error(`扫描失败：${String(e)}`);
+      message.error(`启动扫描失败：${String(e)}`);
     } finally {
       setScanningId(null);
     }
@@ -210,11 +209,11 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
                   type="primary"
                   shape="round"
                   size="small"
-                  icon={<SyncOutlined spin={scanningId === r.id} />}
-                  loading={scanningId === r.id}
+                  icon={<SyncOutlined spin={Boolean(r.is_scanning) || scanningId === r.id} />}
+                  loading={Boolean(r.is_scanning) || scanningId === r.id}
                   onClick={() => handleScan(r)}
                 >
-                  增量扫描
+                  {r.is_scanning ? "后台扫描中..." : "增量扫描"}
                 </Button>
               </div>
 

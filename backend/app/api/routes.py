@@ -90,6 +90,7 @@ async def health(db: AsyncSession = Depends(get_db)):
         "worker_paused": worker.paused,
         "within_run_window": is_within_run_window(policy),
         "quiet_hours_enabled": policy.quiet_hours_enabled,
+        "scanning_count": len(worker.scanning_roots),
     }
 
 
@@ -191,6 +192,8 @@ async def list_roots(db: AsyncSession = Depends(get_db)):
             "scan_cron": r.scan_cron,
             "watch_enabled": r.watch_enabled,
             "last_scanned_at": r.last_scanned_at,
+            "is_scanning": r.id in worker.scanning_roots,
+            "last_scan_summary": worker.last_scan_summaries.get(r.id),
         }
         for r in rows
     ]
@@ -239,14 +242,28 @@ async def delete_root(root_id: int, db: AsyncSession = Depends(get_db)):
 
 
 @router.post("/roots/{root_id}/scan")
-async def trigger_scan(root_id: int, db: AsyncSession = Depends(get_db)):
-    try:
+async def trigger_scan(
+    root_id: int,
+    sync: bool = Query(default=False),
+    db: AsyncSession = Depends(get_db),
+):
+    root = await db.get(WatchedRoot, root_id)
+    if not root:
+        raise HTTPException(status_code=404, detail=f"WatchedRoot {root_id} not found")
+    if not Path(root.path).is_dir():
+        raise HTTPException(status_code=400, detail=f"Root directory does not exist: {root.path}")
+
+    if sync:
         summary = await scan_root(db, root_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return asdict(summary)
+        return asdict(summary)
+
+    started = worker.start_background_scan(root_id)
+    return {
+        "status": "scanning",
+        "root_id": root_id,
+        "already_running": not started,
+        "message": "后台扫描已启动，可随时关闭网页。",
+    }
 
 
 # ------------------------------------------------------------------------------

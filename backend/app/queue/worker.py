@@ -374,6 +374,39 @@ class BackgroundWorker:
         self._scheduler_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self.paused = False
+        self.scanning_roots: set[int] = set()
+        self.last_scan_summaries: dict[int, dict[str, int | str]] = {}
+        self._scan_tasks: dict[int, asyncio.Task[None]] = {}
+
+    def start_background_scan(self, root_id: int) -> bool:
+        """Kick off an independent background scan task for root_id. Returns False if already running."""
+        if root_id in self.scanning_roots:
+            return False
+        self.scanning_roots.add(root_id)
+
+        async def _runner() -> None:
+            try:
+                if self.manager.session_factory is None:
+                    return
+                async with self.manager.session_factory() as session:
+                    summary = await scan_root(session, root_id)
+                    self.last_scan_summaries[root_id] = {
+                        "scanned_files": summary.scanned_files,
+                        "added": summary.added,
+                        "updated": summary.updated,
+                        "unchanged": summary.unchanged,
+                        "deleted": summary.deleted,
+                        "errors": summary.errors,
+                    }
+            except Exception as exc:
+                logger.exception("Background scan failed for root %s: %s", root_id, exc)
+                self.last_scan_summaries[root_id] = {"error": str(exc)}
+            finally:
+                self.scanning_roots.discard(root_id)
+                self._scan_tasks.pop(root_id, None)
+
+        self._scan_tasks[root_id] = asyncio.create_task(_runner(), name=f"omnivault-scan-{root_id}")
+        return True
 
     def start(self) -> None:
         self._stop_event.clear()

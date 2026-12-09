@@ -5,6 +5,7 @@ export interface HealthInfo {
   worker_paused: boolean;
   within_run_window?: boolean;
   quiet_hours_enabled?: boolean;
+  scanning_count?: number;
 }
 
 export interface AutomationPolicy {
@@ -26,6 +27,8 @@ export interface WatchedRoot {
   scan_cron: string | null;
   watch_enabled: boolean;
   last_scanned_at: string | null;
+  is_scanning?: boolean;
+  last_scan_summary?: Record<string, number | string> | null;
 }
 
 export interface SearchHit {
@@ -250,7 +253,11 @@ export const api = {
       method: "PUT",
       body: JSON.stringify(body),
     }),
-  scanRoot: (id: number) => req<Record<string, number>>(`/api/roots/${id}/scan`, { method: "POST" }),
+  scanRoot: (id: number) =>
+    req<{ status: string; root_id: number; already_running?: boolean; message?: string }>(
+      `/api/roots/${id}/scan`,
+      { method: "POST" }
+    ),
   search: (q: string, category?: string) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);

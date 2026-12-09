@@ -229,9 +229,14 @@ async def test_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         assert r_root.status_code == 201
         root_id = r_root.json()["id"]
 
-        r_scan = await client.post(f"/api/roots/{root_id}/scan")
+        r_scan = await client.post(f"/api/roots/{root_id}/scan?sync=true")
         assert r_scan.status_code == 200
         assert r_scan.json()["added"] == 1
+
+        # Default async background scan returns immediately
+        r_async = await client.post(f"/api/roots/{root_id}/scan")
+        assert r_async.status_code == 200
+        assert r_async.json()["status"] == "scanning"
 
         r_ov = await client.get("/api/analytics/overview")
         assert r_ov.status_code == 200

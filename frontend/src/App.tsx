@@ -119,6 +119,7 @@ function OmniVaultShell({
     const timer = setInterval(() => {
       api.overview().then(setOverview).catch(() => {});
       api.health().then(setHealth).catch(() => {});
+      api.roots().then(setRoots).catch(() => {});
     }, 5000);
     return () => clearInterval(timer);
   }, []);
@@ -353,6 +354,8 @@ function OmniVaultShell({
               />
               {health?.worker_paused
                 ? "索引已暂停"
+                : (health?.scanning_count || 0) > 0
+                ? `后台扫描中 (${health?.scanning_count})`
                 : health?.within_run_window === false
                 ? "等待夜间窗口"
                 : "服务运行中"}
