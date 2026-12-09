@@ -14,10 +14,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.ai.router import test_provider_connection
-from app.analytics.service import find_exact_duplicates, get_storage_overview
+from app.analytics.service import (
+    find_exact_duplicates,
+    find_visual_duplicates,
+    get_media_optimization_report,
+    get_storage_overview,
+)
 from app.core.config import settings
-from app.db.models import AIProvider, FileRecord, FileTag, Job, WatchedRoot
+from app.db.models import AIProvider, FileRecord, FileTag, Job, OrganizePlan, WatchedRoot
 from app.db.session import db_manager, get_db
+from app.organizer.engine import execute_plan, generate_organize_plan, rollback_plan
 from app.queue.worker import worker
 from app.scanner.scanner import scan_root
 from app.search.hybrid import hybrid_search
@@ -48,6 +54,14 @@ class ProviderCreate(BaseModel):
     is_local: bool = True
     max_concurrency: int = Field(default=2, ge=1, le=32)
     enabled: bool = True
+
+
+class OrganizePlanCreate(BaseModel):
+    root_id: int
+    strategy: Literal["by_category_date", "by_ai_category", "dedup_quarantine"] = "by_category_date"
+    target_base_dir: str | None = None
+    title: str | None = None
+    max_actions: int = Field(default=500, ge=1, le=5000)
 
 
 # ------------------------------------------------------------------------------
@@ -209,6 +223,123 @@ async def analytics_duplicates(
 ):
     groups = await find_exact_duplicates(db, limit=limit)
     return {"groups": groups, "total_groups": len(groups)}
+
+
+@router.get("/analytics/visual-duplicates")
+async def analytics_visual_duplicates(
+    max_distance: int = Query(default=8, ge=0, le=16),
+    limit: int = Query(default=40, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    clusters = await find_visual_duplicates(db, max_distance=max_distance, limit=limit)
+    return {"clusters": clusters, "total_clusters": len(clusters)}
+
+
+@router.get("/analytics/media-optimization")
+async def analytics_media_optimization(db: AsyncSession = Depends(get_db)):
+    return await get_media_optimization_report(db)
+
+
+# ------------------------------------------------------------------------------
+# Safe Organizer Engine (Plan -> Preview -> Execute -> Rollback)
+# ------------------------------------------------------------------------------
+@router.get("/organize/plans")
+async def list_organize_plans(db: AsyncSession = Depends(get_db)):
+    plans = (
+        await db.execute(
+            select(OrganizePlan)
+            .options(selectinload(OrganizePlan.actions))
+            .order_by(OrganizePlan.id.desc())
+            .limit(30)
+        )
+    ).scalars().all()
+    return [
+        {
+            "id": p.id,
+            "title": p.title,
+            "status": p.status,
+            "total_actions": len(p.actions),
+            "completed_actions": sum(1 for a in p.actions if a.status == "completed"),
+            "created_at": p.created_at,
+            "executed_at": p.executed_at,
+        }
+        for p in plans
+    ]
+
+
+@router.post("/organize/plans/generate", status_code=201)
+async def create_organize_plan(payload: OrganizePlanCreate, db: AsyncSession = Depends(get_db)):
+    try:
+        plan = await generate_organize_plan(
+            db,
+            root_id=payload.root_id,
+            strategy=payload.strategy,
+            target_base_dir=payload.target_base_dir,
+            title=payload.title,
+            max_actions=payload.max_actions,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"id": plan.id, "title": plan.title, "status": plan.status}
+
+
+@router.get("/organize/plans/{plan_id}")
+async def get_organize_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    plan = (
+        await db.execute(
+            select(OrganizePlan)
+            .options(selectinload(OrganizePlan.actions))
+            .where(OrganizePlan.id == plan_id)
+        )
+    ).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    return {
+        "id": plan.id,
+        "title": plan.title,
+        "status": plan.status,
+        "created_at": plan.created_at,
+        "executed_at": plan.executed_at,
+        "actions": [
+            {
+                "id": a.id,
+                "action_type": a.action_type,
+                "src_path": a.src_path,
+                "dst_path": a.dst_path,
+                "expected_size": a.expected_size,
+                "status": a.status,
+                "undo_payload": a.undo_payload,
+            }
+            for a in plan.actions
+        ],
+    }
+
+
+@router.post("/organize/plans/{plan_id}/execute")
+async def run_organize_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    try:
+        return await execute_plan(db, plan_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/organize/plans/{plan_id}/rollback")
+async def undo_organize_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    try:
+        return await rollback_plan(db, plan_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.delete("/organize/plans/{plan_id}", status_code=204)
+async def delete_organize_plan(plan_id: int, db: AsyncSession = Depends(get_db)):
+    plan = await db.get(OrganizePlan, plan_id)
+    if not plan:
+        raise HTTPException(status_code=404, detail="Plan not found")
+    await db.delete(plan)
+    await db.commit()
 
 
 # ------------------------------------------------------------------------------

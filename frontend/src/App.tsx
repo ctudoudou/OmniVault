@@ -9,6 +9,7 @@ import {
   FolderOpenOutlined,
   HddOutlined,
   MoonOutlined,
+  PartitionOutlined,
   PauseCircleOutlined,
   PieChartOutlined,
   PlayCircleOutlined,
@@ -20,17 +21,19 @@ import { AIProvider, FileDetail, HealthInfo, OverviewData, WatchedRoot, api } fr
 import { FileDetailDrawer } from "./components/FileDetailDrawer";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DuplicatesPage } from "./pages/DuplicatesPage";
+import { OrganizePage } from "./pages/OrganizePage";
 import { ProvidersPage } from "./pages/ProvidersPage";
 import { RootsPage } from "./pages/RootsPage";
 import { SearchPage } from "./pages/SearchPage";
 
-type TabKey = "dashboard" | "search" | "roots" | "duplicates" | "providers";
+type TabKey = "dashboard" | "search" | "roots" | "organize" | "duplicates" | "providers";
 
 const NAV_ITEMS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
   { key: "dashboard", label: "存储概览", icon: <PieChartOutlined /> },
   { key: "search", label: "智能检索", icon: <SearchOutlined /> },
+  { key: "organize", label: "整理工作台", icon: <PartitionOutlined /> },
+  { key: "duplicates", label: "去重与优化", icon: <CopyOutlined /> },
   { key: "roots", label: "NAS 目录", icon: <FolderOpenOutlined /> },
-  { key: "duplicates", label: "重复文件", icon: <CopyOutlined /> },
   { key: "providers", label: "AI 算力", icon: <ClusterOutlined /> },
 ];
 
@@ -332,6 +335,7 @@ function OmniVaultShell({
             <SearchPage searchQuery={activeQuery} onSelectFile={handleOpenFile} />
           )}
           {tab === "roots" && <RootsPage roots={roots} onRefresh={refreshAll} />}
+          {tab === "organize" && <OrganizePage roots={roots} />}
           {tab === "duplicates" && <DuplicatesPage />}
           {tab === "providers" && <ProvidersPage providers={providers} onRefresh={refreshAll} />}
         </main>

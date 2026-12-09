@@ -163,45 +163,86 @@ def _extract_archive(file_path: Path) -> ExtractionResult:
     return res
 
 
-def _extract_media_ffprobe(file_path: Path) -> ExtractionResult:
+def _extract_media_ffprobe(
+    file_path: Path,
+    file_id: int,
+    category: str,
+    thumbs_dir: Path,
+    max_edge: int,
+) -> ExtractionResult:
     res = ExtractionResult()
     ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        return res
-    try:
-        proc = subprocess.run(
-            [
-                ffprobe,
-                "-v",
-                "quiet",
-                "-print_format",
-                "json",
-                "-show_format",
-                "-show_streams",
-                str(file_path),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        if proc.returncode == 0 and proc.stdout:
-            data = json.loads(proc.stdout)
-            fmt = data.get("format", {})
-            res.metadata["duration_sec"] = float(fmt["duration"]) if "duration" in fmt else None
-            res.metadata["format_name"] = fmt.get("format_name")
-            if "tags" in fmt:
-                res.metadata["tags"] = fmt["tags"]
-            streams = data.get("streams", [])
-            for st in streams:
-                if st.get("codec_type") == "video":
-                    res.metadata["width"] = st.get("width")
-                    res.metadata["height"] = st.get("height")
-                    res.metadata["video_codec"] = st.get("codec_name")
-                elif st.get("codec_type") == "audio":
-                    res.metadata["audio_codec"] = st.get("codec_name")
-    except Exception:
-        pass
+    if ffprobe:
+        try:
+            proc = subprocess.run(
+                [
+                    ffprobe,
+                    "-v",
+                    "quiet",
+                    "-print_format",
+                    "json",
+                    "-show_format",
+                    "-show_streams",
+                    str(file_path),
+                ],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode == 0 and proc.stdout:
+                data = json.loads(proc.stdout)
+                fmt = data.get("format", {})
+                if "duration" in fmt:
+                    res.metadata["duration_sec"] = round(float(fmt["duration"]), 2)
+                if "bit_rate" in fmt:
+                    res.metadata["bit_rate"] = int(fmt["bit_rate"])
+                res.metadata["format_name"] = fmt.get("format_name")
+                if "tags" in fmt:
+                    res.metadata["tags"] = fmt["tags"]
+                streams = data.get("streams", [])
+                for st in streams:
+                    if st.get("codec_type") == "video":
+                        res.metadata["width"] = st.get("width")
+                        res.metadata["height"] = st.get("height")
+                        res.metadata["video_codec"] = st.get("codec_name")
+                    elif st.get("codec_type") == "audio":
+                        res.metadata["audio_codec"] = st.get("codec_name")
+        except Exception:
+            pass
+
+    # Extract representative keyframe for videos -> WebP thumbnail + dHash for VLM & visual dedup
+    ffmpeg = shutil.which("ffmpeg")
+    if category == "video" and ffmpeg:
+        try:
+            thumbs_dir.mkdir(parents=True, exist_ok=True)
+            thumb_file = thumbs_dir / f"{file_id}.webp"
+            seek_sec = min(3.0, max(0.0, float(res.metadata.get("duration_sec") or 0) * 0.15))
+            subprocess.run(
+                [
+                    ffmpeg,
+                    "-y",
+                    "-ss",
+                    f"{seek_sec:.2f}",
+                    "-i",
+                    str(file_path),
+                    "-vframes",
+                    "1",
+                    "-vf",
+                    f"scale='min({max_edge},iw)':-2",
+                    str(thumb_file),
+                ],
+                capture_output=True,
+                timeout=25,
+                check=False,
+            )
+            if thumb_file.is_file() and thumb_file.stat().st_size > 0:
+                res.thumb_path = str(thumb_file)
+                with Image.open(thumb_file) as img:
+                    res.phash = compute_dhash(img)
+        except Exception:
+            pass
+
     return res
 
 
@@ -254,7 +295,7 @@ def _extract_sync(
         except Exception:
             return ExtractionResult()
     if category in ("video", "audio"):
-        return _extract_media_ffprobe(file_path)
+        return _extract_media_ffprobe(file_path, file_id, category, thumbs_dir, max_edge)
     return ExtractionResult()
 
 

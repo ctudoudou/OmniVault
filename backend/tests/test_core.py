@@ -8,10 +8,15 @@ from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
 from app.ai.router import PrivacyPolicyViolationError, select_provider
-from app.analytics.service import find_exact_duplicates, get_storage_overview
+from app.analytics.service import (
+    find_exact_duplicates,
+    find_visual_duplicates,
+    get_storage_overview,
+)
 from app.core.config import Settings
 from app.db.models import AIProvider, FileChunk, FileRecord, WatchedRoot
 from app.db.session import DatabaseManager
+from app.organizer.engine import execute_plan, generate_organize_plan, rollback_plan
 from app.pipeline.extractor import extract_file
 from app.queue.worker import process_file_job
 from app.scanner.scanner import scan_root
@@ -233,3 +238,49 @@ async def test_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         assert r_ov.json()["total_files"] == 1
 
     await test_db.close()
+
+
+@pytest.mark.asyncio
+async def test_organizer_plan_execute_and_rollback(db: DatabaseManager, tmp_path: Path):
+    share = tmp_path / "org_share"
+    share.mkdir()
+    src_img = share / "photo1.png"
+    src_img2 = share / "photo1_similar.png"
+    Image.new("RGB", (800, 600), color=(40, 120, 220)).save(src_img)
+    Image.new("RGB", (400, 300), color=(40, 120, 220)).save(src_img2)
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(name="OrgShare", path=str(share), access_mode="rw", privacy_policy="local_only")
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+
+        await scan_root(session, root.id)
+        files = (await session.execute(__import__("sqlalchemy").select(FileRecord))).scalars().all()
+        for f in files:
+            await process_file_job(session, f.id, is_sqlite=True, thumbs_dir=db.cfg.resolved_thumbs_dir)
+
+        # Visual similarity clustering should group the two identical-color images and recommend keeping 800x600
+        vis = await find_visual_duplicates(session, max_distance=8)
+        assert len(vis) == 1
+        assert vis[0]["count"] == 2
+        assert vis[0]["files"][0]["filename"] == "photo1.png"
+        assert vis[0]["files"][0]["recommended_keep"] is True
+
+        # Generate organize plan (dry-run)
+        plan = await generate_organize_plan(session, root_id=root.id, strategy="by_category_date")
+        assert plan.status == "planned"
+        assert src_img.is_file()
+
+        # Execute plan -> files moved
+        exec_res = await execute_plan(session, plan.id)
+        assert exec_res["succeeded"] == 2
+        assert exec_res["failed"] == 0
+        assert not src_img.is_file()
+
+        # Rollback plan -> files restored cleanly!
+        rb_res = await rollback_plan(session, plan.id)
+        assert rb_res["reverted"] == 2
+        assert rb_res["status"] == "rolled_back"
+        assert src_img.is_file()
+        assert src_img2.is_file()

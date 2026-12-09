@@ -116,7 +116,7 @@ async def process_file_job(
     ai_out: AnalysisOutput | None = None
     tag_names: list[str] = []
     try:
-        if file_rec.category == "image" and ext_res.thumb_path:
+        if file_rec.category in ("image", "video") and ext_res.thumb_path:
             vlm_provider = await select_provider(session, "vlm", root.privacy_policy)
             if vlm_provider:
                 ai_out = await analyze_image_vlm(

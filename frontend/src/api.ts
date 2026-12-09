@@ -63,6 +63,78 @@ export interface DuplicateGroup {
   files: { id: number; root_id: number; filename: string; rel_path: string }[];
 }
 
+export interface VisualDuplicateCluster {
+  anchor_phash: string;
+  count: number;
+  reclaimable_bytes: number;
+  files: {
+    id: number;
+    filename: string;
+    rel_path: string;
+    category: string;
+    size: number;
+    has_thumb: boolean;
+    width?: number | null;
+    height?: number | null;
+    recommended_keep: boolean;
+  }[];
+}
+
+export interface MediaOptimizationReport {
+  video_candidates: {
+    id: number;
+    filename: string;
+    rel_path: string;
+    size: number;
+    codec: string;
+    width?: number | null;
+    height?: number | null;
+    duration_sec?: number | null;
+    suggestion: string;
+    estimated_savings: number;
+  }[];
+  image_candidates: {
+    id: number;
+    filename: string;
+    rel_path: string;
+    size: number;
+    ext: string;
+    width?: number | null;
+    height?: number | null;
+    has_thumb: boolean;
+    suggestion: string;
+    estimated_savings: number;
+  }[];
+  total_estimated_savings: number;
+}
+
+export interface OrganizePlanSummary {
+  id: number;
+  title: string;
+  status: string;
+  total_actions: number;
+  completed_actions: number;
+  created_at: string;
+  executed_at: string | null;
+}
+
+export interface OrganizePlanDetail {
+  id: number;
+  title: string;
+  status: string;
+  created_at: string;
+  executed_at: string | null;
+  actions: {
+    id: number;
+    action_type: string;
+    src_path: string;
+    dst_path: string | null;
+    expected_size: number;
+    status: string;
+    undo_payload: Record<string, unknown> | null;
+  }[];
+}
+
 export interface AIProvider {
   id: number;
   name: string;
@@ -116,6 +188,28 @@ export const api = {
   health: () => req<HealthInfo>("/api/health"),
   overview: () => req<OverviewData>("/api/analytics/overview"),
   duplicates: () => req<{ groups: DuplicateGroup[]; total_groups: number }>("/api/analytics/duplicates"),
+  visualDuplicates: () =>
+    req<{ clusters: VisualDuplicateCluster[]; total_clusters: number }>("/api/analytics/visual-duplicates"),
+  mediaOptimization: () => req<MediaOptimizationReport>("/api/analytics/media-optimization"),
+  organizePlans: () => req<OrganizePlanSummary[]>("/api/organize/plans"),
+  generateOrganizePlan: (body: {
+    root_id: number;
+    strategy: string;
+    target_base_dir?: string;
+    title?: string;
+  }) => req<{ id: number; title: string; status: string }>("/api/organize/plans/generate", { method: "POST", body: JSON.stringify(body) }),
+  organizePlanDetail: (id: number) => req<OrganizePlanDetail>(`/api/organize/plans/${id}`),
+  executeOrganizePlan: (id: number) =>
+    req<{ plan_id: number; status: string; succeeded: number; failed: number; errors: string[] }>(
+      `/api/organize/plans/${id}/execute`,
+      { method: "POST" }
+    ),
+  rollbackOrganizePlan: (id: number) =>
+    req<{ plan_id: number; status: string; reverted: number; failed: number }>(
+      `/api/organize/plans/${id}/rollback`,
+      { method: "POST" }
+    ),
+  deleteOrganizePlan: (id: number) => req<void>(`/api/organize/plans/${id}`, { method: "DELETE" }),
   roots: () => req<WatchedRoot[]>("/api/roots"),
   addRoot: (body: { name: string; path: string; access_mode: string; privacy_policy: string }) =>
     req<{ id: number }>("/api/roots", { method: "POST", body: JSON.stringify(body) }),

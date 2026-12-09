@@ -1,103 +1,134 @@
 import React, { useEffect, useState } from "react";
-import { Empty, Spin, Typography } from "antd";
-import { DuplicateGroup, api, formatBytes } from "../api";
+import { Empty, Segmented, Spin, Typography } from "antd";
+import {
+  CheckCircleFilled,
+  CopyOutlined,
+  FileImageOutlined,
+  ThunderboltOutlined,
+  VideoCameraOutlined,
+} from "@ant-design/icons";
+import {
+  DuplicateGroup,
+  MediaOptimizationReport,
+  VisualDuplicateCluster,
+  api,
+  formatBytes,
+} from "../api";
 
 const { Text } = Typography;
 
+type Mode = "exact" | "visual" | "media";
+
 export const DuplicatesPage: React.FC = () => {
+  const [mode, setMode] = useState<Mode>("exact");
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
+  const [visualClusters, setVisualClusters] = useState<VisualDuplicateCluster[]>([]);
+  const [mediaReport, setMediaReport] = useState<MediaOptimizationReport | null>(null);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     setLoading(true);
-    api
-      .duplicates()
-      .then((res) => setGroups(res.groups))
+    Promise.all([api.duplicates(), api.visualDuplicates(), api.mediaOptimization()])
+      .then(([exactRes, visRes, medRes]) => {
+        setGroups(exactRes.groups);
+        setVisualClusters(visRes.clusters);
+        setMediaReport(medRes);
+      })
       .finally(() => setLoading(false));
   }, []);
 
-  const totalReclaimable = groups.reduce((acc, g) => acc + g.reclaimable_bytes, 0);
+  const exactReclaimable = groups.reduce((acc, g) => acc + g.reclaimable_bytes, 0);
+  const visualReclaimable = visualClusters.reduce((acc, c) => acc + c.reclaimable_bytes, 0);
+  const mediaSavings = mediaReport?.total_estimated_savings || 0;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
-      <div>
-        <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
-          重复文件分析
-        </h1>
-        <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
-          基于两阶段 xxHash64 快速指纹识别精确重复副本，评估可回收空间
-        </p>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 14 }}>
+        <div>
+          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+            去重与媒体空间优化
+          </h1>
+          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+            覆盖精确哈希去重、连拍/压缩图视觉相似聚类，以及图片/视频编码体积体检
+          </p>
+        </div>
+
+        <Segmented
+          value={mode}
+          onChange={(v) => setMode(v as Mode)}
+          options={[
+            { value: "exact", icon: <CopyOutlined />, label: `精确重复 (${groups.length})` },
+            { value: "visual", icon: <FileImageOutlined />, label: `视觉相似 (${visualClusters.length})` },
+            { value: "media", icon: <ThunderboltOutlined />, label: "图片/视频优化" },
+          ]}
+        />
       </div>
 
-      {/* Summary Banner */}
+      {/* 3-Metric Summary */}
       <div
         style={{
           display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
           gap: 16,
         }}
       >
-        <div className="ov-card" style={{ padding: "20px 24px" }}>
-          <div style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>精确重复文件组</div>
-          <div className="ov-tabular" style={{ fontSize: 30, fontWeight: 700, marginTop: 6 }}>
-            {groups.length.toLocaleString()}
+        <div className="ov-card" style={{ padding: "18px 22px" }}>
+          <div style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>精确重复可释放</div>
+          <div className="ov-tabular" style={{ fontSize: 26, fontWeight: 700, marginTop: 6, color: "#f59e0b" }}>
+            {formatBytes(exactReclaimable)}
           </div>
         </div>
-        <div className="ov-card" style={{ padding: "20px 24px" }}>
-          <div style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>预计可释放空间</div>
-          <div
-            className="ov-tabular"
-            style={{ fontSize: 30, fontWeight: 700, marginTop: 6, color: "#f59e0b" }}
-          >
-            {formatBytes(totalReclaimable)}
+        <div className="ov-card" style={{ padding: "18px 22px" }}>
+          <div style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>视觉相似图可释放</div>
+          <div className="ov-tabular" style={{ fontSize: 26, fontWeight: 700, marginTop: 6, color: "#0ea5e9" }}>
+            {formatBytes(visualReclaimable)}
+          </div>
+        </div>
+        <div className="ov-card" style={{ padding: "18px 22px" }}>
+          <div style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>音视频编码优化预计省</div>
+          <div className="ov-tabular" style={{ fontSize: 26, fontWeight: 700, marginTop: 6, color: "#10b981" }}>
+            {formatBytes(mediaSavings)}
           </div>
         </div>
       </div>
 
       <Spin spinning={loading}>
-        {groups.length === 0 ? (
-          <div className="ov-card" style={{ padding: 56 }}>
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未检测到精确重复文件" />
-          </div>
-        ) : (
-          <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-            {groups.map((g) => (
-              <div key={g.fast_hash} className="ov-card" style={{ overflow: "hidden" }}>
-                <div
-                  style={{
-                    padding: "14px 20px",
-                    borderBottom: "1px solid var(--ov-border)",
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                    flexWrap: "wrap",
-                    gap: 8,
-                  }}
-                >
-                  <span
+        {/* TAB 1: EXACT DUPLICATES */}
+        {mode === "exact" &&
+          (groups.length === 0 ? (
+            <div className="ov-card" style={{ padding: 56 }}>
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未检测到精确重复文件" />
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {groups.map((g) => (
+                <div key={g.fast_hash} className="ov-card" style={{ overflow: "hidden" }}>
+                  <div
                     style={{
-                      fontSize: 12,
-                      color: "var(--ov-text-tertiary)",
-                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                      padding: "14px 20px",
+                      borderBottom: "1px solid var(--ov-border)",
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
                     }}
                   >
-                    Hash {g.fast_hash} · 单文件 {formatBytes(g.size)}
-                  </span>
-                  <span
-                    className="ov-tabular"
-                    style={{
-                      fontSize: 12,
-                      fontWeight: 600,
-                      padding: "3px 10px",
-                      borderRadius: 999,
-                      background: "rgba(245, 158, 11, 0.14)",
-                      color: "#f59e0b",
-                    }}
-                  >
-                    {g.count} 份副本 · 可释放 {formatBytes(g.reclaimable_bytes)}
-                  </span>
-                </div>
-                <div>
+                    <span style={{ fontSize: 12, color: "var(--ov-text-tertiary)", fontFamily: "ui-monospace, Menlo, monospace" }}>
+                      xxHash {g.fast_hash} · 单文件 {formatBytes(g.size)}
+                    </span>
+                    <span
+                      className="ov-tabular"
+                      style={{
+                        fontSize: 12,
+                        fontWeight: 600,
+                        padding: "3px 10px",
+                        borderRadius: 999,
+                        background: "rgba(245, 158, 11, 0.14)",
+                        color: "#f59e0b",
+                      }}
+                    >
+                      {g.count} 份副本 · 可释放 {formatBytes(g.reclaimable_bytes)}
+                    </span>
+                  </div>
                   {g.files.map((f) => (
                     <div key={f.id} className="ov-list-row">
                       <Text copyable style={{ fontSize: 13, fontFamily: "ui-monospace, Menlo, monospace" }}>
@@ -106,8 +137,159 @@ export const DuplicatesPage: React.FC = () => {
                     </div>
                   ))}
                 </div>
+              ))}
+            </div>
+          ))}
+
+        {/* TAB 2: VISUAL SIMILAR CLUSTERS */}
+        {mode === "visual" &&
+          (visualClusters.length === 0 ? (
+            <div className="ov-card" style={{ padding: 56 }}>
+              <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未检测到视觉相似的图片或视频" />
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+              {visualClusters.map((c) => (
+                <div key={c.anchor_phash} className="ov-card" style={{ padding: 20 }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 14 }}>
+                    <span style={{ fontSize: 14, fontWeight: 600 }}>
+                      相似视觉簇（{c.count} 张 · 自动标记最高清晰度原图）
+                    </span>
+                    <span className="ov-tabular" style={{ fontSize: 12.5, color: "#0ea5e9", fontWeight: 600 }}>
+                      预计可释放 {formatBytes(c.reclaimable_bytes)}
+                    </span>
+                  </div>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))",
+                      gap: 14,
+                    }}
+                  >
+                    {c.files.map((f) => (
+                      <div
+                        key={f.id}
+                        style={{
+                          borderRadius: 12,
+                          overflow: "hidden",
+                          border: f.recommended_keep
+                            ? "2px solid #10b981"
+                            : "1px solid var(--ov-border)",
+                          background: "var(--ov-surface-2)",
+                        }}
+                      >
+                        <div style={{ height: 130, position: "relative", background: "#0f172a15" }}>
+                          {f.has_thumb && (
+                            <img
+                              src={`/api/files/${f.id}/thumb`}
+                              alt={f.filename}
+                              style={{ width: "100%", height: "100%", objectFit: "cover" }}
+                            />
+                          )}
+                          {f.recommended_keep && (
+                            <span
+                              style={{
+                                position: "absolute",
+                                top: 8,
+                                left: 8,
+                                fontSize: 11,
+                                fontWeight: 600,
+                                padding: "2px 8px",
+                                borderRadius: 999,
+                                background: "#10b981",
+                                color: "#fff",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: 4,
+                              }}
+                            >
+                              <CheckCircleFilled /> 推荐保留
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ padding: 10 }}>
+                          <div
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: 600,
+                              overflow: "hidden",
+                              textOverflow: "ellipsis",
+                              whiteSpace: "nowrap",
+                            }}
+                          >
+                            {f.filename}
+                          </div>
+                          <div className="ov-tabular" style={{ fontSize: 11.5, color: "var(--ov-text-secondary)", marginTop: 2 }}>
+                            {f.width && f.height ? `${f.width}×${f.height} · ` : ""}
+                            {formatBytes(f.size)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ))}
+
+        {/* TAB 3: MEDIA CODEC & SIZE OPTIMIZATION */}
+        {mode === "media" && (
+          <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+            <div className="ov-card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--ov-border)", fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+                <VideoCameraOutlined style={{ color: "#8b5cf6" }} /> 视频编码与体积优化建议（H.264 / 大体积转 HEVC/AV1）
               </div>
-            ))}
+              {mediaReport && mediaReport.video_candidates.length > 0 ? (
+                mediaReport.video_candidates.map((v) => (
+                  <div key={v.id} className="ov-list-row">
+                    <div style={{ minWidth: 0, flex: 1, paddingRight: 16 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{v.filename}</div>
+                      <div style={{ fontSize: 12, color: "var(--ov-text-secondary)" }}>
+                        编码: {v.codec.toUpperCase()} {v.width && v.height ? `· ${v.width}×${v.height}` : ""} · {v.suggestion}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
+                      <div className="ov-tabular" style={{ fontSize: 13, fontWeight: 600 }}>{formatBytes(v.size)}</div>
+                      <div className="ov-tabular" style={{ fontSize: 11.5, color: "#10b981" }}>
+                        预计省 {formatBytes(v.estimated_savings)}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div style={{ padding: 32 }}>
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未发现超过 200MB 的旧编码大视频" />
+                </div>
+              )}
+            </div>
+
+            <div className="ov-card" style={{ overflow: "hidden" }}>
+              <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--ov-border)", fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
+                <FileImageOutlined style={{ color: "#0ea5e9" }} /> 超大图片压缩建议（PNG/BMP/大体积 JPEG → WebP/HEIF）
+              </div>
+              {mediaReport && mediaReport.image_candidates.length > 0 ? (
+                mediaReport.image_candidates.map((img) => (
+                  <div key={img.id} className="ov-list-row">
+                    <div style={{ minWidth: 0, flex: 1, paddingRight: 16 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{img.filename}</div>
+                      <div style={{ fontSize: 12, color: "var(--ov-text-secondary)" }}>
+                        {img.width && img.height ? `${img.width}×${img.height} · ` : ""}{img.suggestion}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: "right", flexShrink: 0 }}>
+                      <div className="ov-tabular" style={{ fontSize: 13, fontWeight: 600 }}>{formatBytes(img.size)}</div>
+                      <div className="ov-tabular" style={{ fontSize: 11.5, color: "#10b981" }}>
+                        预计省 {formatBytes(img.estimated_savings)}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div style={{ padding: 32 }}>
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未发现需要压缩的超大体积图片" />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </Spin>
