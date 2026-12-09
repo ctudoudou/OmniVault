@@ -47,8 +47,12 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
   const [form] = Form.useForm();
 
   const loadPlans = async () => {
-    const res = await api.organizePlans();
-    setPlans(res);
+    try {
+      const res = await api.organizePlans();
+      setPlans(Array.isArray(res) ? res : []);
+    } catch {
+      setPlans([]);
+    }
   };
 
   useEffect(() => {

@@ -28,6 +28,45 @@ import { ProvidersPage } from "./pages/ProvidersPage";
 import { RootsPage } from "./pages/RootsPage";
 import { SearchPage } from "./pages/SearchPage";
 
+class PageErrorBoundary extends React.Component<
+  { children: React.ReactNode; resetKey: string },
+  { hasError: boolean; errorMsg: string }
+> {
+  constructor(props: { children: React.ReactNode; resetKey: string }) {
+    super(props);
+    this.state = { hasError: false, errorMsg: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, errorMsg: error?.message || String(error) };
+  }
+
+  componentDidUpdate(prevProps: { resetKey: string }) {
+    if (prevProps.resetKey !== this.props.resetKey && this.state.hasError) {
+      this.setState({ hasError: false, errorMsg: "" });
+    }
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="ov-card" style={{ padding: 40, textAlign: "center" }}>
+          <h3 style={{ margin: "0 0 8px" }}>页面加载遇到异常</h3>
+          <p style={{ color: "var(--ov-text-secondary)", fontSize: 13 }}>{this.state.errorMsg}</p>
+          <Button
+            type="primary"
+            shape="round"
+            onClick={() => this.setState({ hasError: false, errorMsg: "" })}
+          >
+            重试加载
+          </Button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 type TabKey = "dashboard" | "search" | "roots" | "organize" | "duplicates" | "providers";
 
 const NAV_ITEMS: { key: TabKey; label: string; icon: React.ReactNode }[] = [
@@ -339,20 +378,22 @@ function OmniVaultShell({
 
         {/* Main Scrollable Canvas */}
         <main style={{ flex: 1, padding: "28px 32px 48px", maxWidth: 1320, width: "100%", margin: "0 auto" }}>
-          {tab === "dashboard" && (
-            <DashboardPage
-              overview={overview}
-              onSelectFile={handleOpenFile}
-              onNavigate={(t) => setTab(t)}
-            />
-          )}
-          {tab === "search" && (
-            <SearchPage searchQuery={activeQuery} onSelectFile={handleOpenFile} />
-          )}
-          {tab === "roots" && <RootsPage roots={roots} onRefresh={refreshAll} />}
-          {tab === "organize" && <OrganizePage roots={roots} />}
-          {tab === "duplicates" && <DuplicatesPage />}
-          {tab === "providers" && <ProvidersPage providers={providers} onRefresh={refreshAll} />}
+          <PageErrorBoundary resetKey={tab}>
+            {tab === "dashboard" && (
+              <DashboardPage
+                overview={overview}
+                onSelectFile={handleOpenFile}
+                onNavigate={(t) => setTab(t)}
+              />
+            )}
+            {tab === "search" && (
+              <SearchPage searchQuery={activeQuery} onSelectFile={handleOpenFile} />
+            )}
+            {tab === "roots" && <RootsPage roots={roots} onRefresh={refreshAll} />}
+            {tab === "organize" && <OrganizePage roots={roots} />}
+            {tab === "duplicates" && <DuplicatesPage />}
+            {tab === "providers" && <ProvidersPage providers={providers} onRefresh={refreshAll} />}
+          </PageErrorBoundary>
         </main>
       </div>
 

@@ -19,6 +19,7 @@ import {
   SyncOutlined,
 } from "@ant-design/icons";
 import { WatchedRoot, api } from "../api";
+import { DirectoryPicker } from "../components/DirectoryPicker";
 
 const PRIVACY_TEXT: Record<string, string> = {
   local_only: "仅本地 DGX",
@@ -45,6 +46,7 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
   const [submitting, setSubmitting] = useState(false);
   const [scanningId, setScanningId] = useState<number | null>(null);
   const [form] = Form.useForm();
+  const watchedPath = Form.useWatch("path", form);
 
   const handleCreate = async () => {
     const vals = await form.validateFields();
@@ -253,28 +255,39 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
         onCancel={() => setOpen(false)}
         onOk={handleCreate}
         confirmLoading={submitting}
+        width={600}
         okText="保存"
       >
         <Form
           form={form}
           layout="vertical"
           initialValues={{
-            path: "/data/user/",
+            path: "/data/user",
             access_mode: "ro",
             privacy_policy: "local_only",
             scan_cron: "daily_02",
           }}
         >
+          <Form.Item label="可视化点选 NAS 目录（单击进入下级，点「选择」直接选中）">
+            <DirectoryPicker
+              value={watchedPath}
+              onSelect={(selectedPath, folderName) => {
+                form.setFieldValue("path", selectedPath);
+                if (!form.getFieldValue("name")) {
+                  form.setFieldValue("name", folderName);
+                }
+              }}
+            />
+          </Form.Item>
           <Form.Item name="name" label="目录名称" rules={[{ required: true, message: "请输入名称" }]}>
-            <Input placeholder="例如：家庭照片 / 工作文档" />
+            <Input placeholder="选中目录后自动填充，也可自定义名称" />
           </Form.Item>
           <Form.Item
             name="path"
-            label="容器内路径"
-            extra="Unraid /mnt/user 已只读挂载到 /data/user，推荐先填单个子目录体验（如 /data/user/photos）"
-            rules={[{ required: true, message: "请输入路径" }]}
+            label="已选容器内路径"
+            rules={[{ required: true, message: "请选择或输入路径" }]}
           >
-            <Input placeholder="/data/user/photos" />
+            <Input placeholder="/data/user/myFiles/..." />
           </Form.Item>
           <Form.Item name="access_mode" label="挂载权限">
             <Radio.Group>

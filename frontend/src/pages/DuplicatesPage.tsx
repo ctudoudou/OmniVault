@@ -28,11 +28,17 @@ export const DuplicatesPage: React.FC = () => {
 
   useEffect(() => {
     setLoading(true);
-    Promise.all([api.duplicates(), api.visualDuplicates(), api.mediaOptimization()])
+    Promise.all([
+      api.duplicates().catch(() => ({ groups: [], total_groups: 0 })),
+      api.visualDuplicates().catch(() => ({ clusters: [], total_clusters: 0 })),
+      api
+        .mediaOptimization()
+        .catch(() => ({ video_candidates: [], image_candidates: [], total_estimated_savings: 0 })),
+    ])
       .then(([exactRes, visRes, medRes]) => {
-        setGroups(exactRes.groups);
-        setVisualClusters(visRes.clusters);
-        setMediaReport(medRes);
+        setGroups(Array.isArray(exactRes?.groups) ? exactRes.groups : []);
+        setVisualClusters(Array.isArray(visRes?.clusters) ? visRes.clusters : []);
+        setMediaReport(medRes || null);
       })
       .finally(() => setLoading(false));
   }, []);

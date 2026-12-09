@@ -130,6 +130,13 @@ export interface OrganizePlanSummary {
   executed_at: string | null;
 }
 
+export interface BrowseResult {
+  current_path: string;
+  parent_path: string | null;
+  breadcrumbs: { name: string; path: string }[];
+  directories: { name: string; path: string; is_system: boolean }[];
+}
+
 export interface OrganizePlanDetail {
   id: number;
   title: string;
@@ -198,6 +205,8 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   health: () => req<HealthInfo>("/api/health"),
+  browseFs: (path = "/data/user") =>
+    req<BrowseResult>(`/api/fs/browse?path=${encodeURIComponent(path)}`),
   overview: () => req<OverviewData>("/api/analytics/overview"),
   duplicates: () => req<{ groups: DuplicateGroup[]; total_groups: number }>("/api/analytics/duplicates"),
   visualDuplicates: () =>

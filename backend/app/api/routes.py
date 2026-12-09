@@ -114,6 +114,68 @@ async def update_automation_settings(
 
 
 # ------------------------------------------------------------------------------
+# Safe Directory Browser (for visual NAS path selection)
+# ------------------------------------------------------------------------------
+SYSTEM_DIR_NAMES = {"appdata", "domains", "isos", "system", "Database", "TimeMachine", "TempCache"}
+
+
+@router.get("/fs/browse")
+async def browse_directories(path: str = Query(default="/data")):
+    base_root = Path("/data").resolve()
+    raw = Path(path).resolve()
+
+    # Keep browsing safely inside /data if /data exists (in local dev/tests allow existing dir)
+    if base_root.is_dir():
+        try:
+            raw.relative_to(base_root)
+        except ValueError:
+            raw = base_root
+    if not raw.is_dir():
+        raise HTTPException(status_code=400, detail=f"Directory not found: {raw}")
+
+    entries = []
+    try:
+        for child in sorted(raw.iterdir(), key=lambda p: p.name.lower()):
+            if child.name.startswith("."):
+                continue
+            try:
+                if not child.is_dir():
+                    continue
+            except OSError:
+                continue
+            entries.append(
+                {
+                    "name": child.name,
+                    "path": str(child),
+                    "is_system": child.name in SYSTEM_DIR_NAMES,
+                }
+            )
+    except OSError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+    # Build breadcrumbs relative to /data (or /)
+    breadcrumbs = []
+    anchor = base_root if base_root.is_dir() else Path("/")
+    try:
+        rel = raw.relative_to(anchor)
+        breadcrumbs.append({"name": anchor.name or "/", "path": str(anchor)})
+        acc = anchor
+        for part in rel.parts:
+            acc = acc / part
+            breadcrumbs.append({"name": part, "path": str(acc)})
+    except ValueError:
+        breadcrumbs.append({"name": raw.name or str(raw), "path": str(raw)})
+
+    parent_path = str(raw.parent) if raw != anchor and raw.parent != raw else None
+    return {
+        "current_path": str(raw),
+        "parent_path": parent_path,
+        "breadcrumbs": breadcrumbs,
+        "directories": entries[:200],
+    }
+
+
+# ------------------------------------------------------------------------------
 # Watched Roots & Scanning
 # ------------------------------------------------------------------------------
 @router.get("/roots")
