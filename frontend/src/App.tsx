@@ -15,9 +15,11 @@ import {
   PlayCircleOutlined,
   ReloadOutlined,
   SearchOutlined,
+  SettingOutlined,
   SunOutlined,
 } from "@ant-design/icons";
 import { AIProvider, FileDetail, HealthInfo, OverviewData, WatchedRoot, api } from "./api";
+import { AutomationSettingsDrawer } from "./components/AutomationSettingsDrawer";
 import { FileDetailDrawer } from "./components/FileDetailDrawer";
 import { DashboardPage } from "./pages/DashboardPage";
 import { DuplicatesPage } from "./pages/DuplicatesPage";
@@ -53,6 +55,7 @@ function OmniVaultShell({
   const [roots, setRoots] = useState<WatchedRoot[]>([]);
   const [providers, setProviders] = useState<AIProvider[]>([]);
   const [selectedFile, setSelectedFile] = useState<FileDetail | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
 
   const refreshAll = async () => {
@@ -302,11 +305,23 @@ function OmniVaultShell({
                   width: 7,
                   height: 7,
                   borderRadius: "50%",
-                  background: health?.worker_paused ? "#f59e0b" : "#10b981",
+                  background: health?.worker_paused
+                    ? "#f59e0b"
+                    : health?.within_run_window === false
+                    ? "#0ea5e9"
+                    : "#10b981",
                 }}
               />
-              {health?.worker_paused ? "索引已暂停" : "服务运行中"}
+              {health?.worker_paused
+                ? "索引已暂停"
+                : health?.within_run_window === false
+                ? "等待夜间窗口"
+                : "服务运行中"}
             </span>
+
+            <Tooltip title="自动化调度与加速策略">
+              <Button shape="circle" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} />
+            </Tooltip>
 
             <Tooltip title="刷新数据">
               <Button shape="circle" icon={<ReloadOutlined />} onClick={refreshAll} />
@@ -342,6 +357,11 @@ function OmniVaultShell({
       </div>
 
       <FileDetailDrawer file={selectedFile} onClose={() => setSelectedFile(null)} />
+      <AutomationSettingsDrawer
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onSaved={refreshAll}
+      />
     </div>
   );
 }

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.ai.router import (
     AnalysisOutput,
@@ -16,12 +17,29 @@ from app.ai.router import (
     embed_texts,
     select_provider,
 )
+from app.core.automation import AutomationPolicy, get_automation_policy, is_within_run_window
 from app.core.config import settings
 from app.db.models import FileAnalysis, FileChunk, FileRecord, FileTag, Job, Tag, WatchedRoot, utcnow
 from app.db.session import DatabaseManager, db_manager
 from app.pipeline.extractor import chunk_text, extract_file
+from app.scanner.scanner import scan_root
 
 logger = logging.getLogger("omnivault.worker")
+
+BINARY_RULE_EXTS = {
+    ".img": ("系统与固件镜像", ["镜像", "固件"]),
+    ".iso": ("系统与光盘镜像", ["ISO镜像", "系统安装"]),
+    ".dmg": ("macOS 软件镜像", ["macOS", "安装包"]),
+    ".pkg": ("macOS 安装包", ["macOS", "安装包"]),
+    ".exe": ("Windows 安装程序", ["Windows", "安装包"]),
+    ".msi": ("Windows 安装包", ["Windows", "安装包"]),
+    ".apk": ("Android 安装包", ["Android", "安装包"]),
+    ".deb": ("Linux 软件包", ["Linux", "软件包"]),
+    ".rpm": ("Linux 软件包", ["Linux", "软件包"]),
+    ".vmdk": ("虚拟机磁盘镜像", ["虚拟机", "镜像"]),
+    ".qcow2": ("虚拟机磁盘镜像", ["虚拟机", "镜像"]),
+    ".bin": ("二进制固件/数据", ["二进制"]),
+}
 
 
 async def sync_fts_entry(
@@ -56,12 +74,14 @@ async def sync_fts_entry(
     )
 
 
-async def _upsert_tags(session: AsyncSession, file_id: int, tag_names: list[str]) -> list[str]:
+async def _upsert_tags(
+    session: AsyncSession, file_id: int, tag_names: list[str], source: str = "ai"
+) -> list[str]:
     cleaned = sorted({t.strip() for t in tag_names if t and t.strip()})
     if not cleaned:
         return []
     await session.execute(
-        delete(FileTag).where(FileTag.file_id == file_id, FileTag.source == "ai")
+        delete(FileTag).where(FileTag.file_id == file_id, FileTag.source == source)
     )
     for name in cleaned:
         tag = (await session.execute(select(Tag).where(Tag.name == name))).scalar_one_or_none()
@@ -69,8 +89,150 @@ async def _upsert_tags(session: AsyncSession, file_id: int, tag_names: list[str]
             tag = Tag(name=name)
             session.add(tag)
             await session.flush()
-        session.add(FileTag(file_id=file_id, tag_id=tag.id, source="ai", confidence=0.9))
+        session.add(FileTag(file_id=file_id, tag_id=tag.id, source=source, confidence=0.9))
     return cleaned
+
+
+async def _try_reuse_duplicate_analysis(
+    session: AsyncSession,
+    file_rec: FileRecord,
+    is_sqlite: bool,
+) -> bool:
+    """Clone AI analysis, tags, and embeddings from an already-processed identical file."""
+    if not file_rec.fast_hash or file_rec.size <= 0:
+        return False
+
+    donor = (
+        await session.execute(
+            select(FileRecord)
+            .options(
+                selectinload(FileRecord.analysis),
+                selectinload(FileRecord.chunks),
+                selectinload(FileRecord.file_tags).selectinload(FileTag.tag),
+            )
+            .where(
+                FileRecord.id != file_rec.id,
+                FileRecord.is_deleted.is_(False),
+                FileRecord.size == file_rec.size,
+                FileRecord.fast_hash == file_rec.fast_hash,
+                FileRecord.status.in_(("analyzed", "embedded")),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if donor is None or donor.analysis is None:
+        return False
+
+    if donor.thumb_path and not file_rec.thumb_path:
+        file_rec.thumb_path = donor.thumb_path
+    if donor.phash and not file_rec.phash:
+        file_rec.phash = donor.phash
+
+    analysis = (
+        await session.execute(select(FileAnalysis).where(FileAnalysis.file_id == file_rec.id))
+    ).scalar_one_or_none()
+    if analysis is None:
+        analysis = FileAnalysis(file_id=file_rec.id)
+        session.add(analysis)
+
+    analysis.summary = donor.analysis.summary
+    analysis.extracted_text = donor.analysis.extracted_text
+    analysis.ocr_text = donor.analysis.ocr_text
+    analysis.transcript = donor.analysis.transcript
+    analysis.metadata_json = donor.analysis.metadata_json
+    analysis.ai_category = donor.analysis.ai_category
+    analysis.suggested_name = donor.analysis.suggested_name
+    base_model = donor.analysis.model_used or "cached"
+    analysis.model_used = base_model if base_model.startswith("reused:") else f"reused:{base_model}"
+    analysis.analyzed_at = utcnow()
+
+    donor_tags = [ft.tag.name for ft in donor.file_tags if ft.tag]
+    tag_names = await _upsert_tags(session, file_rec.id, donor_tags, source="ai")
+
+    await session.execute(delete(FileChunk).where(FileChunk.file_id == file_rec.id))
+    has_vec = False
+    for ch in donor.chunks:
+        if ch.embedding:
+            has_vec = True
+        session.add(
+            FileChunk(
+                file_id=file_rec.id,
+                chunk_index=ch.chunk_index,
+                content=ch.content,
+                embedding=ch.embedding,
+                embedding_model=ch.embedding_model,
+            )
+        )
+
+    file_rec.status = "embedded" if has_vec else "analyzed"
+    await sync_fts_entry(session, file_rec, analysis, tag_names, is_sqlite=is_sqlite)
+    await session.commit()
+    return True
+
+
+async def _try_rule_classify_binary(
+    session: AsyncSession,
+    file_rec: FileRecord,
+    is_sqlite: bool,
+) -> bool:
+    """Fast rule-based classification for large firmware/ISO/installer binaries."""
+    rule = BINARY_RULE_EXTS.get(file_rec.ext.lower())
+    if not rule:
+        return False
+
+    ai_cat, base_tags = rule
+    tags = list(base_tags)
+    lower_name = file_rec.filename.lower()
+    if any(k in lower_name for k in ("openwrt", "bleachwrt", "immortalwrt", "istoreos")):
+        ai_cat = "路由器固件镜像"
+        tags.extend(["OpenWrt", "软路由"])
+    elif any(k in lower_name for k in ("ubuntu", "debian", "windows", "macos", "unraid")):
+        ai_cat = "操作系统镜像"
+        tags.append("操作系统")
+
+    analysis = (
+        await session.execute(select(FileAnalysis).where(FileAnalysis.file_id == file_rec.id))
+    ).scalar_one_or_none()
+    if analysis is None:
+        analysis = FileAnalysis(file_id=file_rec.id)
+        session.add(analysis)
+
+    analysis.ai_category = ai_cat
+    analysis.summary = f"{ai_cat}：{file_rec.filename}（规则引擎快速归类，已跳过重型多模态推理）"
+    analysis.model_used = "rule-engine"
+    analysis.analyzed_at = utcnow()
+
+    tag_names = await _upsert_tags(session, file_rec.id, tags, source="rule")
+    file_rec.status = "analyzed"
+    await sync_fts_entry(session, file_rec, analysis, tag_names, is_sqlite=is_sqlite)
+    await session.commit()
+    return True
+
+
+def is_root_scan_due(root: WatchedRoot, now: datetime | None = None) -> bool:
+    """Check whether a WatchedRoot's periodic auto-scan schedule is due."""
+    sched = (root.scan_cron or "").strip().lower()
+    if not sched or sched == "manual":
+        return False
+
+    now_utc = now or utcnow()
+    last = root.last_scanned_at
+    if last is not None and last.tzinfo is None:
+        last = last.replace(tzinfo=timezone.utc)
+
+    if sched == "hourly":
+        return last is None or (now_utc - last) >= timedelta(hours=1)
+    if sched == "every_6h":
+        return last is None or (now_utc - last) >= timedelta(hours=6)
+    if sched == "daily_02":
+        local_now = datetime.now()
+        if local_now.hour != 2:
+            return False
+        return last is None or (now_utc - last) >= timedelta(hours=20)
+    if sched == "weekly":
+        return last is None or (now_utc - last) >= timedelta(days=7)
+    return False
 
 
 async def process_file_job(
@@ -78,6 +240,7 @@ async def process_file_job(
     file_id: int,
     is_sqlite: bool = True,
     thumbs_dir: Path | None = None,
+    policy: AutomationPolicy | None = None,
 ) -> None:
     file_rec = await session.get(FileRecord, file_id)
     if file_rec is None or file_rec.is_deleted:
@@ -92,6 +255,18 @@ async def process_file_job(
         file_rec.is_deleted = True
         await session.commit()
         return
+
+    active_policy = policy or await get_automation_policy(session)
+
+    # 0a. Fast-path: Reuse AI results from an identical already-analyzed file
+    if active_policy.reuse_duplicate_ai:
+        if await _try_reuse_duplicate_analysis(session, file_rec, is_sqlite=is_sqlite):
+            return
+
+    # 0b. Fast-path: Rule-based classification for large firmware/ISO/installers
+    if active_policy.rule_classify_binaries:
+        if await _try_rule_classify_binary(session, file_rec, is_sqlite=is_sqlite):
+            return
 
     # 1. Local preprocessing & extraction
     ext_res = await extract_file(abs_path, file_rec.id, file_rec.category, thumbs_dir=thumbs_dir)
@@ -191,28 +366,53 @@ async def process_file_job(
 
 
 class BackgroundWorker:
-    """Async DB-backed background worker supporting pause/resume and graceful shutdown."""
+    """Async DB-backed background worker with quiet-hours & periodic auto-scan scheduler."""
 
     def __init__(self, manager: DatabaseManager | None = None) -> None:
         self.manager = manager or db_manager
         self._task: asyncio.Task[None] | None = None
+        self._scheduler_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
         self.paused = False
 
     def start(self) -> None:
+        self._stop_event.clear()
         if self._task is None or self._task.done():
-            self._stop_event.clear()
             self._task = asyncio.create_task(self._run_loop(), name="omnivault-worker")
+        if self._scheduler_task is None or self._scheduler_task.done():
+            self._scheduler_task = asyncio.create_task(
+                self._scheduler_loop(), name="omnivault-scheduler"
+            )
 
     async def stop(self) -> None:
         self._stop_event.set()
-        if self._task is not None:
-            self._task.cancel()
+        for t in (self._task, self._scheduler_task):
+            if t is not None:
+                t.cancel()
+                try:
+                    await t
+                except asyncio.CancelledError:
+                    pass
+        self._task = None
+        self._scheduler_task = None
+
+    async def _scheduler_loop(self) -> None:
+        logger.info("OmniVault periodic auto-scan scheduler started.")
+        while not self._stop_event.is_set():
             try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
+                if not self.paused and self.manager.session_factory is not None:
+                    async with self.manager.session_factory() as session:
+                        roots = (await session.execute(select(WatchedRoot))).scalars().all()
+                        for r in roots:
+                            if is_root_scan_due(r):
+                                logger.info("Auto-scan triggered for root '%s' (%s)", r.name, r.scan_cron)
+                                try:
+                                    await scan_root(session, r.id)
+                                except Exception as exc:
+                                    logger.warning("Auto-scan failed for root '%s': %s", r.name, exc)
+            except Exception as exc:
+                logger.warning("Scheduler loop error: %s", exc)
+            await asyncio.sleep(60)
 
     async def _run_loop(self) -> None:
         logger.info("OmniVault background worker started.")
@@ -220,8 +420,20 @@ class BackgroundWorker:
             if self.paused:
                 await asyncio.sleep(settings.worker_poll_interval)
                 continue
-            processed = await self.run_one_job()
-            if not processed:
+
+            # Respect Quiet Hours policy
+            if self.manager.session_factory is not None:
+                async with self.manager.session_factory() as session:
+                    policy = await get_automation_policy(session)
+                if not is_within_run_window(policy):
+                    await asyncio.sleep(30)
+                    continue
+                concurrency = max(1, min(policy.worker_concurrency, 8))
+            else:
+                concurrency = 1
+
+            results = await asyncio.gather(*(self.run_one_job() for _ in range(concurrency)))
+            if not any(results):
                 await asyncio.sleep(settings.worker_poll_interval)
 
     async def run_one_job(self) -> bool:

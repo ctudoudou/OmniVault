@@ -26,6 +26,14 @@ const PRIVACY_TEXT: Record<string, string> = {
   cloud_preferred: "优先云端",
 };
 
+const SCHEDULE_OPTIONS = [
+  { value: "manual", label: "仅手动扫描" },
+  { value: "hourly", label: "每小时自动增量" },
+  { value: "every_6h", label: "每 6 小时自动增量" },
+  { value: "daily_02", label: "每天凌晨 02:00" },
+  { value: "weekly", label: "每周自动增量" },
+];
+
 interface Props {
   roots: WatchedRoot[];
   onRefresh: () => Promise<void>;
@@ -208,8 +216,31 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
                 </Button>
               </div>
 
-              <div style={{ fontSize: 11.5, color: "var(--ov-text-tertiary)", marginTop: 12 }}>
-                上次扫描：{r.last_scanned_at ? new Date(r.last_scanned_at).toLocaleString("zh-CN") : "尚未扫描"}
+              <div
+                style={{
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  fontSize: 11.5,
+                  color: "var(--ov-text-tertiary)",
+                  marginTop: 12,
+                  gap: 10,
+                }}
+              >
+                <span>
+                  上次扫描：{r.last_scanned_at ? new Date(r.last_scanned_at).toLocaleString("zh-CN") : "尚未扫描"}
+                </span>
+                <Select
+                  size="small"
+                  style={{ width: 144 }}
+                  value={r.scan_cron || "manual"}
+                  options={SCHEDULE_OPTIONS}
+                  onChange={async (val) => {
+                    await api.updateRoot(r.id, { scan_cron: val });
+                    message.success(`已更新 ${r.name} 自动扫描周期`);
+                    await onRefresh();
+                  }}
+                />
               </div>
             </div>
           ))}
@@ -231,6 +262,7 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
             path: "/data/user/",
             access_mode: "ro",
             privacy_policy: "local_only",
+            scan_cron: "daily_02",
           }}
         >
           <Form.Item name="name" label="目录名称" rules={[{ required: true, message: "请输入名称" }]}>
@@ -258,6 +290,9 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
                 { value: "cloud_preferred", label: "优先外部云端大模型" },
               ]}
             />
+          </Form.Item>
+          <Form.Item name="scan_cron" label="自动增量扫描周期">
+            <Select options={SCHEDULE_OPTIONS} />
           </Form.Item>
         </Form>
       </Modal>

@@ -284,3 +284,93 @@ async def test_organizer_plan_execute_and_rollback(db: DatabaseManager, tmp_path
         assert rb_res["status"] == "rolled_back"
         assert src_img.is_file()
         assert src_img2.is_file()
+
+
+@pytest.mark.asyncio
+async def test_automation_dedup_reuse_binary_rules_and_quiet_hours(db: DatabaseManager, tmp_path: Path):
+    from datetime import datetime, timedelta, timezone
+
+    from app.core.automation import AutomationPolicy, is_within_run_window
+    from app.db.models import FileAnalysis
+    from app.queue.worker import is_root_scan_due
+
+    # Quiet-hours window check
+    p_night = AutomationPolicy(quiet_hours_enabled=True, quiet_start_hour=1, quiet_end_hour=7)
+    assert is_within_run_window(p_night, datetime(2026, 12, 9, 3, 0)) is True
+    assert is_within_run_window(p_night, datetime(2026, 12, 9, 14, 0)) is False
+
+    p_wrap = AutomationPolicy(quiet_hours_enabled=True, quiet_start_hour=23, quiet_end_hour=6)
+    assert is_within_run_window(p_wrap, datetime(2026, 12, 9, 23, 30)) is True
+    assert is_within_run_window(p_wrap, datetime(2026, 12, 9, 2, 0)) is True
+    assert is_within_run_window(p_wrap, datetime(2026, 12, 9, 12, 0)) is False
+
+    # Prepare files: firmware .img + two identical docs (one pre-analyzed)
+    share = tmp_path / "auto_share"
+    share.mkdir()
+    (share / "openwrt-24.10.img").write_bytes(b"fake-firmware-image-bytes")
+    (share / "dup_1.txt").write_text("identical content for AI reuse test", encoding="utf-8")
+    (share / "dup_2.txt").write_text("identical content for AI reuse test", encoding="utf-8")
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(
+            name="AutoShare",
+            path=str(share),
+            access_mode="ro",
+            privacy_policy="local_only",
+            scan_cron="every_6h",
+        )
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+
+        assert is_root_scan_due(root) is True
+        await scan_root(session, root.id)
+        await session.refresh(root)
+        assert is_root_scan_due(root) is False
+        root.last_scanned_at = datetime.now(timezone.utc) - timedelta(hours=7)
+        assert is_root_scan_due(root) is True
+
+        files = {
+            f.filename: f
+            for f in (await session.execute(__import__("sqlalchemy").select(FileRecord))).scalars().all()
+        }
+
+        # 1. Binary firmware rule gating
+        await process_file_job(session, files["openwrt-24.10.img"].id, is_sqlite=True)
+        fw_analysis = (
+            await session.execute(
+                __import__("sqlalchemy")
+                .select(FileAnalysis)
+                .where(FileAnalysis.file_id == files["openwrt-24.10.img"].id)
+            )
+        ).scalar_one()
+        assert fw_analysis.ai_category == "路由器固件镜像"
+        assert fw_analysis.model_used == "rule-engine"
+
+        # 2. Seed AI analysis + embedding on dup_1, then process dup_2 -> should reuse!
+        f1 = files["dup_1.txt"]
+        f1.status = "embedded"
+        session.add(
+            FileAnalysis(
+                file_id=f1.id,
+                summary="复用的 AI 摘要",
+                ai_category="测试文档",
+                model_used="qwen3.8-27b",
+            )
+        )
+        session.add(
+            FileChunk(file_id=f1.id, chunk_index=0, content="chunk", embedding=[0.1, 0.2, 0.3])
+        )
+        await session.commit()
+
+        f2 = files["dup_2.txt"]
+        await process_file_job(session, f2.id, is_sqlite=True)
+        await session.refresh(f2)
+        assert f2.status == "embedded"
+        f2_analysis = (
+            await session.execute(
+                __import__("sqlalchemy").select(FileAnalysis).where(FileAnalysis.file_id == f2.id)
+            )
+        ).scalar_one()
+        assert f2_analysis.summary == "复用的 AI 摘要"
+        assert f2_analysis.model_used == "reused:qwen3.8-27b"

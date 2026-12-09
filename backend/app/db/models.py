@@ -234,3 +234,13 @@ class OrganizeAction(Base):
     undo_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
 
     plan: Mapped[OrganizePlan] = relationship(back_populates="actions")
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key: Mapped[str] = mapped_column(String(128), primary_key=True)
+    value_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )

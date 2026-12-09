@@ -3,6 +3,18 @@ export interface HealthInfo {
   app: string;
   db_backend: "sqlite" | "postgres";
   worker_paused: boolean;
+  within_run_window?: boolean;
+  quiet_hours_enabled?: boolean;
+}
+
+export interface AutomationPolicy {
+  quiet_hours_enabled: boolean;
+  quiet_start_hour: number;
+  quiet_end_hour: number;
+  worker_concurrency: number;
+  reuse_duplicate_ai: boolean;
+  rule_classify_binaries: boolean;
+  within_run_window?: boolean;
 }
 
 export interface WatchedRoot {
@@ -211,9 +223,24 @@ export const api = {
     ),
   deleteOrganizePlan: (id: number) => req<void>(`/api/organize/plans/${id}`, { method: "DELETE" }),
   roots: () => req<WatchedRoot[]>("/api/roots"),
-  addRoot: (body: { name: string; path: string; access_mode: string; privacy_policy: string }) =>
-    req<{ id: number }>("/api/roots", { method: "POST", body: JSON.stringify(body) }),
+  addRoot: (body: {
+    name: string;
+    path: string;
+    access_mode: string;
+    privacy_policy: string;
+    scan_cron?: string;
+  }) => req<{ id: number }>("/api/roots", { method: "POST", body: JSON.stringify(body) }),
+  updateRoot: (
+    id: number,
+    body: { access_mode?: string; privacy_policy?: string; scan_cron?: string }
+  ) => req<WatchedRoot>(`/api/roots/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   deleteRoot: (id: number) => req<void>(`/api/roots/${id}`, { method: "DELETE" }),
+  automationSettings: () => req<AutomationPolicy>("/api/settings/automation"),
+  saveAutomationSettings: (body: AutomationPolicy) =>
+    req<AutomationPolicy>("/api/settings/automation", {
+      method: "PUT",
+      body: JSON.stringify(body),
+    }),
   scanRoot: (id: number) => req<Record<string, number>>(`/api/roots/${id}/scan`, { method: "POST" }),
   search: (q: string, category?: string) => {
     const params = new URLSearchParams();

@@ -20,6 +20,12 @@ from app.analytics.service import (
     get_media_optimization_report,
     get_storage_overview,
 )
+from app.core.automation import (
+    AutomationPolicy,
+    get_automation_policy,
+    is_within_run_window,
+    save_automation_policy,
+)
 from app.core.config import settings
 from app.db.models import AIProvider, FileRecord, FileTag, Job, OrganizePlan, WatchedRoot
 from app.db.session import db_manager, get_db
@@ -39,8 +45,15 @@ class RootCreate(BaseModel):
     path: str = Field(..., min_length=1, max_length=1024)
     access_mode: Literal["ro", "rw"] = "ro"
     privacy_policy: Literal["local_only", "local_preferred", "cloud_preferred"] = "local_only"
-    scan_cron: str | None = None
+    scan_cron: str | None = "manual"
     watch_enabled: bool = False
+
+
+class RootUpdate(BaseModel):
+    access_mode: Literal["ro", "rw"] | None = None
+    privacy_policy: Literal["local_only", "local_preferred", "cloud_preferred"] | None = None
+    scan_cron: str | None = None
+    watch_enabled: bool | None = None
 
 
 class ProviderCreate(BaseModel):
@@ -68,12 +81,35 @@ class OrganizePlanCreate(BaseModel):
 # Health
 # ------------------------------------------------------------------------------
 @router.get("/health")
-async def health():
+async def health(db: AsyncSession = Depends(get_db)):
+    policy = await get_automation_policy(db)
     return {
         "status": "ok",
         "app": settings.app_name,
         "db_backend": "sqlite" if db_manager.is_sqlite else "postgres",
         "worker_paused": worker.paused,
+        "within_run_window": is_within_run_window(policy),
+        "quiet_hours_enabled": policy.quiet_hours_enabled,
+    }
+
+
+@router.get("/settings/automation")
+async def read_automation_settings(db: AsyncSession = Depends(get_db)):
+    policy = await get_automation_policy(db)
+    return {
+        **policy.model_dump(),
+        "within_run_window": is_within_run_window(policy),
+    }
+
+
+@router.put("/settings/automation")
+async def update_automation_settings(
+    payload: AutomationPolicy, db: AsyncSession = Depends(get_db)
+):
+    saved = await save_automation_policy(db, payload)
+    return {
+        **saved.model_dump(),
+        "within_run_window": is_within_run_window(saved),
     }
 
 
@@ -111,6 +147,24 @@ async def create_root(payload: RootCreate, db: AsyncSession = Depends(get_db)):
         await db.rollback()
         raise HTTPException(status_code=409, detail=f"Root already exists: {exc}") from exc
     return {"id": root.id, "name": root.name, "path": root.path}
+
+
+@router.patch("/roots/{root_id}")
+async def update_root(root_id: int, payload: RootUpdate, db: AsyncSession = Depends(get_db)):
+    root = await db.get(WatchedRoot, root_id)
+    if not root:
+        raise HTTPException(status_code=404, detail="Root not found")
+    for field, val in payload.model_dump(exclude_unset=True).items():
+        setattr(root, field, val)
+    await db.commit()
+    await db.refresh(root)
+    return {
+        "id": root.id,
+        "name": root.name,
+        "access_mode": root.access_mode,
+        "privacy_policy": root.privacy_policy,
+        "scan_cron": root.scan_cron,
+    }
 
 
 @router.delete("/roots/{root_id}", status_code=204)
