@@ -389,8 +389,13 @@ class BackgroundWorker:
                 if self.manager.session_factory is None:
                     return
                 async with self.manager.session_factory() as session:
-                    summary = await scan_root(session, root_id)
+                    summary = await scan_root(
+                        session,
+                        root_id,
+                        progress_cb=lambda info: self.last_scan_summaries.__setitem__(root_id, info),
+                    )
                     self.last_scan_summaries[root_id] = {
+                        "phase": "done",
                         "scanned_files": summary.scanned_files,
                         "added": summary.added,
                         "updated": summary.updated,

@@ -379,3 +379,31 @@ async def test_automation_dedup_reuse_binary_rules_and_quiet_hours(db: DatabaseM
         ).scalar_one()
         assert f2_analysis.summary == "复用的 AI 摘要"
         assert f2_analysis.model_used == "reused:qwen3.8-27b"
+
+
+@pytest.mark.asyncio
+async def test_scanner_long_extension_and_unraid_system_ignore(db: DatabaseManager, tmp_path: Path):
+    user_root = tmp_path / "user"
+    (user_root / "appdata" / "nextcloud").mkdir(parents=True)
+    (user_root / "Database" / "postgres").mkdir(parents=True)
+    (user_root / "myFiles").mkdir(parents=True)
+
+    (user_root / "appdata" / "nextcloud" / "internal.php").write_text("ignored", encoding="utf-8")
+    (user_root / "Database" / "postgres" / "pg.dat").write_bytes(b"ignored")
+    # Filename with >32-char extension
+    long_ext_file = user_root / "myFiles" / ("report." + "a" * 50)
+    long_ext_file.write_text("valid user doc", encoding="utf-8")
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(name="FullUser", path=str(user_root), access_mode="ro", privacy_policy="local_only")
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+
+        summary = await scan_root(session, root.id)
+        assert summary.added == 1
+        assert summary.errors == 0
+
+        rec = (await session.execute(__import__("sqlalchemy").select(FileRecord))).scalar_one()
+        assert len(rec.ext) <= 32
+        assert rec.rel_path.startswith("myFiles/")

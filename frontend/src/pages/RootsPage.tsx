@@ -243,6 +243,38 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
                   }}
                 />
               </div>
+
+              {r.last_scan_summary && (
+                <div
+                  style={{
+                    marginTop: 10,
+                    padding: "8px 12px",
+                    borderRadius: 10,
+                    fontSize: 12,
+                    background: r.last_scan_summary.error
+                      ? "rgba(239, 68, 68, 0.1)"
+                      : "var(--ov-surface-2)",
+                    color: r.last_scan_summary.error ? "#ef4444" : "var(--ov-text-secondary)",
+                    wordBreak: "break-word",
+                  }}
+                >
+                  {r.last_scan_summary.error ? (
+                    <span>扫描异常：{String(r.last_scan_summary.error).slice(0, 160)}</span>
+                  ) : r.last_scan_summary.phase === "walking" ? (
+                    <span>正在遍历目录树，请稍候（可关闭网页）...</span>
+                  ) : r.last_scan_summary.phase === "indexing" ? (
+                    <span className="ov-tabular">
+                      流式入库中：{r.last_scan_summary.processed || 0} / {r.last_scan_summary.scanned_files || 0} · 新增{" "}
+                      {r.last_scan_summary.added || 0}
+                    </span>
+                  ) : (
+                    <span className="ov-tabular">
+                      最近扫描：共 {r.last_scan_summary.scanned_files || 0} 文件 · 新增{" "}
+                      {r.last_scan_summary.added || 0} · 更新 {r.last_scan_summary.updated || 0}
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>
