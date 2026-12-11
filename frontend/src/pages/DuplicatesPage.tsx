@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { Empty, Segmented, Spin, Typography } from "antd";
+import { App as AntApp, Button, Empty, Segmented, Spin, Typography } from "antd";
 import {
   CheckCircleFilled,
   CopyOutlined,
   FileImageOutlined,
+  RadarChartOutlined,
   ThunderboltOutlined,
   VideoCameraOutlined,
 } from "@ant-design/icons";
@@ -20,28 +21,51 @@ const { Text } = Typography;
 type Mode = "exact" | "visual" | "media";
 
 export const DuplicatesPage: React.FC = () => {
+  const { message } = AntApp.useApp();
   const [mode, setMode] = useState<Mode>("exact");
   const [groups, setGroups] = useState<DuplicateGroup[]>([]);
   const [visualClusters, setVisualClusters] = useState<VisualDuplicateCluster[]>([]);
   const [mediaReport, setMediaReport] = useState<MediaOptimizationReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [probing, setProbing] = useState(false);
+
+  const loadAll = async () => {
+    setLoading(true);
+    try {
+      const [exactRes, visRes, medRes] = await Promise.all([
+        api.duplicates().catch(() => ({ groups: [], total_groups: 0 })),
+        api.visualDuplicates().catch(() => ({ clusters: [], total_clusters: 0 })),
+        api
+          .mediaOptimization()
+          .catch(() => ({ video_candidates: [], image_candidates: [], total_estimated_savings: 0 })),
+      ]);
+      setGroups(Array.isArray(exactRes?.groups) ? exactRes.groups : []);
+      setVisualClusters(Array.isArray(visRes?.clusters) ? visRes.clusters : []);
+      setMediaReport(medRes || null);
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      api.duplicates().catch(() => ({ groups: [], total_groups: 0 })),
-      api.visualDuplicates().catch(() => ({ clusters: [], total_clusters: 0 })),
-      api
-        .mediaOptimization()
-        .catch(() => ({ video_candidates: [], image_candidates: [], total_estimated_savings: 0 })),
-    ])
-      .then(([exactRes, visRes, medRes]) => {
-        setGroups(Array.isArray(exactRes?.groups) ? exactRes.groups : []);
-        setVisualClusters(Array.isArray(visRes?.clusters) ? visRes.clusters : []);
-        setMediaReport(medRes || null);
-      })
-      .finally(() => setLoading(false));
+    loadAll();
   }, []);
+
+  const handleProbeCodecs = async () => {
+    setProbing(true);
+    const hide = message.loading("正在通过 ffprobe 快速读取大视频文件头探测原编码...", 0);
+    try {
+      const res = await api.probeVideoCodecs(50);
+      hide();
+      message.success(`编码探测完成：成功识别 ${res.probed} 个视频的原编码与码率`);
+      await loadAll();
+    } catch (e) {
+      hide();
+      message.error(`探测失败：${String(e)}`);
+    } finally {
+      setProbing(false);
+    }
+  };
 
   const exactReclaimable = groups.reduce((acc, g) => acc + g.reclaimable_bytes, 0);
   const visualReclaimable = visualClusters.reduce((acc, c) => acc + c.reclaimable_bytes, 0);
@@ -242,29 +266,109 @@ export const DuplicatesPage: React.FC = () => {
         {mode === "media" && (
           <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
             <div className="ov-card" style={{ overflow: "hidden" }}>
-              <div style={{ padding: "16px 20px", borderBottom: "1px solid var(--ov-border)", fontWeight: 600, display: "flex", alignItems: "center", gap: 8 }}>
-                <VideoCameraOutlined style={{ color: "#8b5cf6" }} /> 视频编码与体积优化建议（H.264 / 大体积转 HEVC/AV1）
+              <div
+                style={{
+                  padding: "14px 20px",
+                  borderBottom: "1px solid var(--ov-border)",
+                  display: "flex",
+                  justifyContent: "space-between",
+                  alignItems: "center",
+                  flexWrap: "wrap",
+                  gap: 10,
+                }}
+              >
+                <span style={{ fontWeight: 600, display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <VideoCameraOutlined style={{ color: "#8b5cf6" }} /> 视频原编码识别与转码建议
+                </span>
+                <Button
+                  type="primary"
+                  shape="round"
+                  size="small"
+                  icon={<RadarChartOutlined />}
+                  loading={probing}
+                  onClick={handleProbeCodecs}
+                >
+                  探测原编码 (ffprobe)
+                  {(mediaReport?.unprobed_video_count || 0) > 0
+                    ? ` · 待探测 ${mediaReport?.unprobed_video_count}`
+                    : ""}
+                </Button>
               </div>
               {mediaReport && mediaReport.video_candidates.length > 0 ? (
-                mediaReport.video_candidates.map((v) => (
-                  <div key={v.id} className="ov-list-row">
-                    <div style={{ minWidth: 0, flex: 1, paddingRight: 16 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{v.filename}</div>
-                      <div style={{ fontSize: 12, color: "var(--ov-text-secondary)" }}>
-                        编码: {v.codec.toUpperCase()} {v.width && v.height ? `· ${v.width}×${v.height}` : ""} · {v.suggestion}
+                mediaReport.video_candidates.map((v) => {
+                  const badgeStyle =
+                    v.tier === "legacy"
+                      ? { color: "#ea580c", bg: "rgba(234, 88, 12, 0.12)" }
+                      : v.tier === "high_bitrate_hevc"
+                      ? { color: "#8b5cf6", bg: "rgba(139, 92, 246, 0.12)" }
+                      : { color: "#86868b", bg: "rgba(134, 134, 139, 0.14)" };
+                  return (
+                    <div key={v.id} className="ov-list-row">
+                      <div style={{ minWidth: 0, flex: 1, paddingRight: 16 }}>
+                        <div style={{ fontSize: 14, fontWeight: 600, wordBreak: "break-all" }}>
+                          {v.filename}
+                        </div>
+                        <div
+                          style={{
+                            display: "flex",
+                            flexWrap: "wrap",
+                            alignItems: "center",
+                            gap: 8,
+                            marginTop: 6,
+                            fontSize: 12,
+                            color: "var(--ov-text-secondary)",
+                          }}
+                        >
+                          <span
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: 600,
+                              padding: "1px 8px",
+                              borderRadius: 999,
+                              color: badgeStyle.color,
+                              background: badgeStyle.bg,
+                            }}
+                          >
+                            原编码: {v.codec_label || v.codec.toUpperCase()}
+                            {!v.probed && v.codec !== "unprobed" ? " (文件名推测)" : ""}
+                          </span>
+                          {v.width && v.height && (
+                            <span className="ov-tabular">{v.width}×{v.height}</span>
+                          )}
+                          {v.bitrate_mbps && (
+                            <span className="ov-tabular">{v.bitrate_mbps} Mbps</span>
+                          )}
+                          {v.is_hdr && (
+                            <span
+                              style={{
+                                fontSize: 11,
+                                fontWeight: 600,
+                                padding: "1px 6px",
+                                borderRadius: 6,
+                                background: "rgba(245, 158, 11, 0.14)",
+                                color: "#d97706",
+                              }}
+                            >
+                              10-bit / HDR
+                            </span>
+                          )}
+                          <span>· {v.suggestion}</span>
+                        </div>
+                      </div>
+                      <div style={{ textAlign: "right", flexShrink: 0 }}>
+                        <div className="ov-tabular" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                          {formatBytes(v.size)}
+                        </div>
+                        <div className="ov-tabular" style={{ fontSize: 11.5, color: "#10b981" }}>
+                          预计省 {formatBytes(v.estimated_savings)}
+                        </div>
                       </div>
                     </div>
-                    <div style={{ textAlign: "right", flexShrink: 0 }}>
-                      <div className="ov-tabular" style={{ fontSize: 13, fontWeight: 600 }}>{formatBytes(v.size)}</div>
-                      <div className="ov-tabular" style={{ fontSize: 11.5, color: "#10b981" }}>
-                        预计省 {formatBytes(v.estimated_savings)}
-                      </div>
-                    </div>
-                  </div>
-                ))
+                  );
+                })
               ) : (
                 <div style={{ padding: 32 }}>
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未发现超过 200MB 的旧编码大视频" />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂未发现需要转码优化的大体积视频" />
                 </div>
               )}
             </div>

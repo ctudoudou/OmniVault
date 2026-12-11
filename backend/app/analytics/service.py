@@ -1,5 +1,11 @@
 from __future__ import annotations
 
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import func, select
@@ -231,8 +237,137 @@ async def find_visual_duplicates(
     return clusters
 
 
+CODEC_LABELS = {
+    "h264": "H.264 (AVC)",
+    "hevc": "H.265 (HEVC)",
+    "h265": "H.265 (HEVC)",
+    "av1": "AV1",
+    "vp9": "VP9",
+    "vp8": "VP8",
+    "mpeg4": "MPEG-4",
+    "mpeg2video": "MPEG-2",
+    "vc1": "VC-1",
+    "mjpeg": "MJPEG",
+    "prores": "Apple ProRes",
+    "wmv3": "WMV3",
+}
+
+LEGACY_VIDEO_CODECS = {"h264", "mpeg4", "mpeg2video", "vc1", "mjpeg", "prores", "vp8", "wmv3"}
+
+
+def _guess_codec_from_filename(filename: str) -> str | None:
+    low = filename.lower()
+    if re.search(r"(^|[\W_])(hevc|x265|h\.?265)([\W_]|$)", low):
+        return "hevc"
+    if re.search(r"(^|[\W_])(av1)([\W_]|$)", low):
+        return "av1"
+    if re.search(r"(^|[\W_])(x264|h\.?264|avc)([\W_]|$)", low):
+        return "h264"
+    return None
+
+
+def _ffprobe_video_header(file_path: Path) -> dict[str, Any]:
+    """Fast header-only ffprobe (~50-150ms even on 80GB MKV/M2TS)."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not file_path.is_file():
+        return {}
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(file_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=12,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return {}
+        data = json.loads(proc.stdout)
+        meta: dict[str, Any] = {}
+        fmt = data.get("format", {})
+        if "duration" in fmt:
+            meta["duration_sec"] = round(float(fmt["duration"]), 2)
+        if "bit_rate" in fmt:
+            meta["bit_rate"] = int(fmt["bit_rate"])
+        meta["format_name"] = fmt.get("format_name")
+        for st in data.get("streams", []):
+            if st.get("codec_type") == "video" and "video_codec" not in meta:
+                meta["video_codec"] = (st.get("codec_name") or "").lower()
+                meta["width"] = st.get("width")
+                meta["height"] = st.get("height")
+                meta["pix_fmt"] = st.get("pix_fmt")
+                meta["color_transfer"] = st.get("color_transfer")
+            elif st.get("codec_type") == "audio" and "audio_codec" not in meta:
+                meta["audio_codec"] = (st.get("codec_name") or "").lower()
+        return meta
+    except Exception:
+        return {}
+
+
+async def probe_large_videos(session: AsyncSession, limit: int = 50) -> dict[str, int]:
+    """Run fast header-only ffprobe on the largest unprobed videos and persist metadata."""
+    rows = (
+        await session.execute(
+            select(FileRecord)
+            .options(selectinload(FileRecord.analysis), selectinload(FileRecord.root))
+            .where(
+                FileRecord.is_deleted.is_(False),
+                FileRecord.category == "video",
+                FileRecord.size >= 200 * 1024 * 1024,
+            )
+            .order_by(FileRecord.size.desc())
+            .limit(limit * 2)
+        )
+    ).scalars().all()
+
+    targets: list[tuple[FileRecord, Path]] = []
+    for f in rows:
+        meta = (f.analysis.metadata_json or {}) if f.analysis else {}
+        if meta.get("video_codec"):
+            continue
+        if f.root:
+            targets.append((f, Path(f.root.path) / f.rel_path))
+        if len(targets) >= limit:
+            break
+
+    sem = asyncio.Semaphore(4)
+
+    async def _probe_one(f: FileRecord, p: Path) -> tuple[FileRecord, dict[str, Any]]:
+        async with sem:
+            return f, await asyncio.to_thread(_ffprobe_video_header, p)
+
+    results = await asyncio.gather(*(_probe_one(f, p) for f, p in targets))
+
+    probed = 0
+    failed = 0
+    for f, new_meta in results:
+        if not new_meta.get("video_codec"):
+            failed += 1
+            continue
+        analysis = f.analysis
+        if analysis is None:
+            analysis = FileAnalysis(file_id=f.id, metadata_json=new_meta)
+            session.add(analysis)
+        else:
+            merged = dict(analysis.metadata_json or {})
+            merged.update(new_meta)
+            analysis.metadata_json = merged
+        probed += 1
+
+    await session.commit()
+    return {"checked": len(targets), "probed": probed, "failed": failed}
+
+
 async def get_media_optimization_report(session: AsyncSession) -> dict[str, Any]:
-    """Identify images & videos that can reclaim significant space via modern codecs."""
+    """Identify images & videos that can reclaim significant space with real codec awareness."""
     rows = (
         await session.execute(
             select(FileRecord)
@@ -248,32 +383,70 @@ async def get_media_optimization_report(session: AsyncSession) -> dict[str, Any]
 
     video_candidates: list[dict[str, Any]] = []
     image_candidates: list[dict[str, Any]] = []
-
-    legacy_video_codecs = {"h264", "mpeg4", "mpeg2video", "mjpeg", "prores", "vp8", "wmv3", None}
+    unprobed_video_count = 0
 
     for f in rows:
         meta = (f.analysis.metadata_json or {}) if f.analysis else {}
-        if f.category == "video":
-            codec = (meta.get("video_codec") or "").lower() or None
-            # Large video (> 200MB) using legacy codec or high bitrate
-            if f.size >= 200 * 1024 * 1024 and codec in legacy_video_codecs:
+        if f.category == "video" and f.size >= 200 * 1024 * 1024:
+            real_codec = (meta.get("video_codec") or "").lower() or None
+            probed = real_codec is not None
+            if not probed:
+                unprobed_video_count += 1
+            effective_codec = real_codec or _guess_codec_from_filename(f.filename)
+
+            bit_rate = meta.get("bit_rate")
+            duration_sec = meta.get("duration_sec")
+            if not bit_rate and duration_sec and float(duration_sec) > 0:
+                bit_rate = int((f.size * 8) / float(duration_sec))
+            bitrate_mbps = round(bit_rate / 1_000_000, 1) if bit_rate else None
+
+            pix_fmt = str(meta.get("pix_fmt") or "")
+            color_transfer = str(meta.get("color_transfer") or "")
+            is_hdr = "10" in pix_fmt or color_transfer in ("smpte2084", "arib-std-b67")
+
+            # Already AV1 -> optimal, skip
+            if effective_codec == "av1":
+                continue
+
+            if effective_codec in ("hevc", "h265"):
+                # Already HEVC: only suggest if ultra-high-bitrate remux (>= 30 Mbps or >= 35 GB)
+                is_remux = (bitrate_mbps is not None and bitrate_mbps >= 30.0) or f.size >= 35 * 1024 * 1024 * 1024
+                if not is_remux:
+                    continue
+                est_savings = int(f.size * 0.35)
+                tier = "high_bitrate_hevc"
+                suggestion = "已是 HEVC 高码率原盘，可选压制为中码率 HEVC 或 AV1（预计节省 ~35%）"
+            elif effective_codec in LEGACY_VIDEO_CODECS:
                 est_savings = int(f.size * 0.45)
-                video_candidates.append(
-                    {
-                        "id": f.id,
-                        "filename": f.filename,
-                        "rel_path": f.rel_path,
-                        "size": f.size,
-                        "codec": codec or "unknown",
-                        "width": meta.get("width"),
-                        "height": meta.get("height"),
-                        "duration_sec": meta.get("duration_sec"),
-                        "suggestion": "建议转码为 H.265 (HEVC) / AV1（预计节省 ~45% 空间）",
-                        "estimated_savings": est_savings,
-                    }
-                )
+                tier = "legacy"
+                suggestion = "旧编码大体积视频，强烈建议转码为 H.265 (HEVC) / AV1（预计节省 ~45%）"
+            else:
+                # Unknown / unprobed codec (e.g. .m2ts, IMG_*.mov)
+                est_savings = int(f.size * 0.40)
+                tier = "unprobed"
+                suggestion = "尚未探测原编码，建议点击上方「探测原编码」确认后再决定是否转码"
+
+            codec_key = effective_codec or "unprobed"
+            video_candidates.append(
+                {
+                    "id": f.id,
+                    "filename": f.filename,
+                    "rel_path": f.rel_path,
+                    "size": f.size,
+                    "codec": codec_key,
+                    "codec_label": CODEC_LABELS.get(codec_key, codec_key.upper() if effective_codec else "待探测"),
+                    "probed": probed,
+                    "tier": tier,
+                    "bitrate_mbps": bitrate_mbps,
+                    "is_hdr": is_hdr,
+                    "width": meta.get("width"),
+                    "height": meta.get("height"),
+                    "duration_sec": duration_sec,
+                    "suggestion": suggestion,
+                    "estimated_savings": est_savings,
+                }
+            )
         elif f.category == "image":
-            # Large uncompressed/heavy images (> 4MB PNG/BMP/TIFF or > 8MB JPEG)
             is_heavy = (f.ext in (".png", ".bmp", ".tiff", ".tif") and f.size >= 4 * 1024 * 1024) or (
                 f.ext in (".jpg", ".jpeg") and f.size >= 8 * 1024 * 1024
             )
@@ -294,11 +467,16 @@ async def get_media_optimization_report(session: AsyncSession) -> dict[str, Any]
                     }
                 )
 
+    # Sort true legacy codecs first, then high-bitrate HEVC, then unprobed
+    tier_order = {"legacy": 0, "high_bitrate_hevc": 1, "unprobed": 2}
+    video_candidates.sort(key=lambda v: (tier_order.get(v["tier"], 9), -v["size"]))
+
     total_est = sum(v["estimated_savings"] for v in video_candidates) + sum(
         i["estimated_savings"] for i in image_candidates
     )
     return {
         "video_candidates": video_candidates[:50],
         "image_candidates": image_candidates[:50],
+        "unprobed_video_count": unprobed_video_count,
         "total_estimated_savings": total_est,
     }

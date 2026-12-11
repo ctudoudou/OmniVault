@@ -102,6 +102,11 @@ export interface MediaOptimizationReport {
     rel_path: string;
     size: number;
     codec: string;
+    codec_label?: string;
+    probed?: boolean;
+    tier?: "legacy" | "high_bitrate_hevc" | "unprobed";
+    bitrate_mbps?: number | null;
+    is_hdr?: boolean;
     width?: number | null;
     height?: number | null;
     duration_sec?: number | null;
@@ -120,6 +125,7 @@ export interface MediaOptimizationReport {
     suggestion: string;
     estimated_savings: number;
   }[];
+  unprobed_video_count?: number;
   total_estimated_savings: number;
 }
 
@@ -215,6 +221,11 @@ export const api = {
   visualDuplicates: () =>
     req<{ clusters: VisualDuplicateCluster[]; total_clusters: number }>("/api/analytics/visual-duplicates"),
   mediaOptimization: () => req<MediaOptimizationReport>("/api/analytics/media-optimization"),
+  probeVideoCodecs: (limit = 50) =>
+    req<{ checked: number; probed: number; failed: number }>(
+      `/api/analytics/media-optimization/probe?limit=${limit}`,
+      { method: "POST" }
+    ),
   organizePlans: () => req<OrganizePlanSummary[]>("/api/organize/plans"),
   generateOrganizePlan: (body: {
     root_id: number;

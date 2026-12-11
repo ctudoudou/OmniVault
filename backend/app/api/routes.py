@@ -19,6 +19,7 @@ from app.analytics.service import (
     find_visual_duplicates,
     get_media_optimization_report,
     get_storage_overview,
+    probe_large_videos,
 )
 from app.core.automation import (
     AutomationPolicy,
@@ -373,6 +374,14 @@ async def analytics_visual_duplicates(
 @router.get("/analytics/media-optimization")
 async def analytics_media_optimization(db: AsyncSession = Depends(get_db)):
     return await get_media_optimization_report(db)
+
+
+@router.post("/analytics/media-optimization/probe")
+async def analytics_probe_videos(
+    limit: int = Query(default=50, ge=1, le=200),
+    db: AsyncSession = Depends(get_db),
+):
+    return await probe_large_videos(db, limit=limit)
 
 
 # ------------------------------------------------------------------------------
