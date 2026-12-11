@@ -26,6 +26,68 @@ CATEGORY_FOLDER_MAP = {
     "other": "Other",
 }
 
+DEFAULT_PROTECTED_COLLECTIONS = (
+    "/Movie/",
+    "/anime/",
+    "/kura/",
+    "/NSFW/",
+    "/Projects/",
+    "/LLM/",
+    "/novelaileak/",
+    "/社工数据库文件/",
+    "/backup/其它资源/",
+    "/backup/大学备份呢/",
+    ".fcpbundle/",
+)
+
+
+def _is_excluded(rel_path: str, exclude_prefixes: list[str]) -> bool:
+    norm = rel_path.replace("\\", "/").lstrip("/")
+    for pref in exclude_prefixes:
+        p = pref.strip().replace("\\", "/").strip("/")
+        if not p:
+            continue
+        if norm == p or norm.startswith(p + "/") or f"/{p}/" in f"/{norm}":
+            return True
+    return False
+
+
+def _priority_rank(rel_path: str) -> tuple[int, int, int, str]:
+    """Lower tuple = HIGHER priority to KEEP during duplicate cleanup."""
+    p = f"/{rel_path.replace(chr(92), '/')}"
+    low = p.lower()
+    if any(k in p for k in ("/Movie/", "/anime/", "/potato相冊/", "/Photos/", "/Books/", "/Music/", "/Projects/", "/NSFW/")):
+        tier = 0
+    elif "/kura/" in p or "/data/kura2/" in p:
+        tier = 1
+    elif "/aria2c/" in low or "/downloads/" in low:
+        tier = 2
+    elif "/backup/" in low or "/tmp/" in low:
+        tier = 3
+    else:
+        tier = 2
+    # Penalize copy suffixes like " 1.jpg", " 2.png", "(1)"
+    name = Path(rel_path).stem
+    is_copy_name = 1 if re.search(r"(\s+\d+|\(\d+\)|_copy|副本)$", name, re.IGNORECASE) else 0
+    return (tier, is_copy_name, len(rel_path), rel_path)
+
+
+def _is_junk_or_cache(rel_path: str, filename: str) -> bool:
+    norm = rel_path.replace("\\", "/")
+    low = norm.lower()
+    if "transcoded media/" in low or "render files/" in low:
+        return True
+    if "/tmp/" in f"/{low}":
+        return True
+    if filename.lower().startswith("nextcloud.log") or filename.lower() == "owncloud.db":
+        return True
+    return False
+
+
+def _is_protected_collection(rel_path: str) -> bool:
+    padded = f"/{rel_path.replace(chr(92), '/')}"
+    return any(marker in padded for marker in DEFAULT_PROTECTED_COLLECTIONS)
+
 
 def _safe_folder_name(name: str, fallback: str = "Uncategorized") -> str:
     cleaned = re.sub(r'[\\/:*?"<>|]+', "_", (name or "").strip())
@@ -66,12 +128,14 @@ async def generate_organize_plan(
     target_base_dir: str | None = None,
     title: str | None = None,
     max_actions: int = 500,
+    exclude_prefixes: list[str] | None = None,
 ) -> OrganizePlan:
     """Generate a dry-run OrganizePlan without touching any files on disk."""
     root = await session.get(WatchedRoot, root_id)
     if root is None:
         raise ValueError(f"WatchedRoot {root_id} not found")
 
+    excludes = exclude_prefixes if exclude_prefixes is not None else ["myFiles/待分类删除", "待分类删除"]
     root_path = Path(root.path)
     base_dst = Path(target_base_dir) if target_base_dir else (root_path / "_OmniVault_Organized")
 
@@ -83,14 +147,20 @@ async def generate_organize_plan(
     reserved: set[str] = set()
     actions: list[OrganizeAction] = []
 
-    if strategy == "dedup_quarantine":
-        dup_groups = await find_exact_duplicates(session, limit=200)
-        quarantine_dir = root_path / ".omnivault_quarantine" / f"plan_{plan.id}"
+    if strategy in ("dedup_quarantine", "priority_dedup_quarantine"):
+        dup_groups = await find_exact_duplicates(session, limit=500)
+        quarantine_dir = root_path / "_Quarantine" / f"plan_{plan.id}"
         for g in dup_groups:
-            members = [m for m in g["files"] if m["root_id"] == root_id]
+            members = [
+                m
+                for m in g["files"]
+                if m["root_id"] == root_id and not _is_excluded(m["rel_path"], excludes)
+            ]
             if len(members) < 2:
                 continue
-            # Keep first member, quarantine the rest
+            if strategy == "priority_dedup_quarantine":
+                members.sort(key=lambda m: _priority_rank(m["rel_path"]))
+            # Keep highest-priority member, quarantine redundant copies
             for dup in members[1:]:
                 f = await session.get(FileRecord, dup["id"])
                 if not f:
@@ -112,22 +182,71 @@ async def generate_organize_plan(
                     break
             if len(actions) >= max_actions:
                 break
+    elif strategy == "junk_and_cache_cleanup":
+        quarantine_dir = root_path / "_Quarantine" / f"plan_{plan.id}_cache"
+        files = (
+            await session.execute(
+                select(FileRecord)
+                .where(FileRecord.root_id == root_id, FileRecord.is_deleted.is_(False))
+                .order_by(FileRecord.size.desc())
+            )
+        ).scalars().all()
+        for f in files:
+            if _is_excluded(f.rel_path, excludes):
+                continue
+            if not _is_junk_or_cache(f.rel_path, f.filename):
+                continue
+            src = root_path / f.rel_path
+            dst = _dedup_dst(quarantine_dir / f.rel_path, reserved)
+            actions.append(
+                OrganizeAction(
+                    plan_id=plan.id,
+                    action_type="quarantine",
+                    src_path=str(src),
+                    dst_path=str(dst),
+                    expected_size=f.size,
+                    expected_mtime_ns=f.mtime_ns,
+                    status="pending",
+                )
+            )
+            if len(actions) >= max_actions:
+                break
     else:
         files = (
             await session.execute(
                 select(FileRecord)
                 .options(selectinload(FileRecord.analysis))
                 .where(FileRecord.root_id == root_id, FileRecord.is_deleted.is_(False))
-                .order_by(FileRecord.id.asc())
-                .limit(max_actions)
+                .order_by(FileRecord.size.desc())
+                .limit(max_actions * 5 if strategy == "collection_safe_organize" else max_actions)
             )
         ).scalars().all()
 
         for f in files:
+            if _is_excluded(f.rel_path, excludes):
+                continue
+            if strategy == "collection_safe_organize" and _is_protected_collection(f.rel_path):
+                continue
+
             src = root_path / f.rel_path
             top_folder = CATEGORY_FOLDER_MAP.get(f.category, "Other")
 
-            if strategy == "by_ai_category":
+            if strategy == "collection_safe_organize":
+                if f.ext.lower() in (".img", ".iso", ".xz", ".gz", ".7z", ".dmg", ".pkg", ".exe") and (
+                    "openwrt" in f.filename.lower()
+                    or "bleachwrt" in f.filename.lower()
+                    or "debian" in f.filename.lower()
+                    or "aosp" in f.rel_path.lower()
+                    or "lineage" in f.filename.lower()
+                    or "pixel" in f.filename.lower()
+                ):
+                    sub_dir = base_dst / "Workspace" / "Firmware_OS"
+                elif f.category in ("image", "video"):
+                    year, ym = _extract_year_month(f)
+                    sub_dir = base_dst / top_folder / year / ym
+                else:
+                    sub_dir = base_dst / top_folder
+            elif strategy == "by_ai_category":
                 ai_cat = (
                     f.analysis.ai_category
                     if f.analysis and f.analysis.ai_category
@@ -135,7 +254,6 @@ async def generate_organize_plan(
                 )
                 sub_dir = base_dst / _safe_folder_name(ai_cat, top_folder)
             else:
-                # by_category_date
                 year, ym = _extract_year_month(f)
                 if f.category in ("image", "video"):
                     sub_dir = base_dst / top_folder / year / ym
@@ -159,6 +277,8 @@ async def generate_organize_plan(
                     status="pending",
                 )
             )
+            if len(actions) >= max_actions:
+                break
 
     for act in actions:
         session.add(act)

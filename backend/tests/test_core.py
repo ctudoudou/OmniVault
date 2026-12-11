@@ -414,3 +414,51 @@ async def test_scanner_long_extension_and_unraid_system_ignore(db: DatabaseManag
         rec = (await session.execute(__import__("sqlalchemy").select(FileRecord))).scalar_one()
         assert len(rec.ext) <= 32
         assert rec.rel_path.startswith("myFiles/")
+
+
+@pytest.mark.asyncio
+async def test_priority_dedup_junk_cleanup_and_exclude_protection(db: DatabaseManager, tmp_path: Path):
+    share = tmp_path / "nas"
+    (share / "Movie").mkdir(parents=True)
+    (share / "backup").mkdir(parents=True)
+    (share / "待分类删除").mkdir(parents=True)
+    (share / "proj.fcpbundle" / "Transcoded Media").mkdir(parents=True)
+
+    payload = b"same-movie-content-12345"
+    (share / "Movie" / "tenet.mkv").write_bytes(payload)
+    (share / "backup" / "tenet_copy.mkv").write_bytes(payload)
+    (share / "待分类删除" / "untouched.jpg").write_bytes(b"keep-me-alone")
+    (share / "proj.fcpbundle" / "Transcoded Media" / "render.mov").write_bytes(b"prores-cache")
+
+    async with db.session_factory() as session:
+        root = WatchedRoot(name="NAS", path=str(share), access_mode="rw", privacy_policy="local_only")
+        session.add(root)
+        await session.commit()
+        await session.refresh(root)
+        await scan_root(session, root.id)
+
+        # 1. Junk/cache cleanup targets ONLY FCPX Transcoded Media, ignores 待分类删除
+        p_junk = await generate_organize_plan(
+            session, root_id=root.id, strategy="junk_and_cache_cleanup", exclude_prefixes=["待分类删除"]
+        )
+        from app.db.models import OrganizeAction
+
+        junk_acts = (
+            await session.execute(
+                __import__("sqlalchemy").select(OrganizeAction).where(OrganizeAction.plan_id == p_junk.id)
+            )
+        ).scalars().all()
+        assert len(junk_acts) == 1
+        assert "Transcoded Media" in junk_acts[0].src_path
+
+        # 2. Priority dedup keeps Movie/tenet.mkv and quarantines backup/tenet_copy.mkv
+        p_dedup = await generate_organize_plan(
+            session, root_id=root.id, strategy="priority_dedup_quarantine", exclude_prefixes=["待分类删除"]
+        )
+        dedup_acts = (
+            await session.execute(
+                __import__("sqlalchemy").select(OrganizeAction).where(OrganizeAction.plan_id == p_dedup.id)
+            )
+        ).scalars().all()
+        assert len(dedup_acts) == 1
+        assert "backup/tenet_copy.mkv" in dedup_acts[0].src_path

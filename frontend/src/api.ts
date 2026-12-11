@@ -135,6 +135,7 @@ export interface OrganizePlanSummary {
   status: string;
   total_actions: number;
   completed_actions: number;
+  total_bytes?: number;
   created_at: string;
   executed_at: string | null;
 }
@@ -232,6 +233,7 @@ export const api = {
     strategy: string;
     target_base_dir?: string;
     title?: string;
+    exclude_prefixes?: string[];
   }) => req<{ id: number; title: string; status: string }>("/api/organize/plans/generate", { method: "POST", body: JSON.stringify(body) }),
   organizePlanDetail: (id: number) => req<OrganizePlanDetail>(`/api/organize/plans/${id}`),
   executeOrganizePlan: (id: number) =>

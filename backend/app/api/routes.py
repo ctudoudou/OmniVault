@@ -72,10 +72,18 @@ class ProviderCreate(BaseModel):
 
 class OrganizePlanCreate(BaseModel):
     root_id: int
-    strategy: Literal["by_category_date", "by_ai_category", "dedup_quarantine"] = "by_category_date"
+    strategy: Literal[
+        "junk_and_cache_cleanup",
+        "priority_dedup_quarantine",
+        "collection_safe_organize",
+        "by_category_date",
+        "by_ai_category",
+        "dedup_quarantine",
+    ] = "junk_and_cache_cleanup"
     target_base_dir: str | None = None
     title: str | None = None
     max_actions: int = Field(default=500, ge=1, le=5000)
+    exclude_prefixes: list[str] | None = None
 
 
 # ------------------------------------------------------------------------------
@@ -404,6 +412,7 @@ async def list_organize_plans(db: AsyncSession = Depends(get_db)):
             "status": p.status,
             "total_actions": len(p.actions),
             "completed_actions": sum(1 for a in p.actions if a.status == "completed"),
+            "total_bytes": sum(a.expected_size for a in p.actions),
             "created_at": p.created_at,
             "executed_at": p.executed_at,
         }
@@ -421,6 +430,7 @@ async def create_organize_plan(payload: OrganizePlanCreate, db: AsyncSession = D
             target_base_dir=payload.target_base_dir,
             title=payload.title,
             max_actions=payload.max_actions,
+            exclude_prefixes=payload.exclude_prefixes,
         )
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

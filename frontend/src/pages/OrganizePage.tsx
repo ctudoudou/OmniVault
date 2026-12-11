@@ -63,11 +63,16 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
     const vals = await form.validateFields();
     setCreating(true);
     try {
+      const excludes = String(vals.exclude_prefixes || "")
+        .split(/[\n,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
       const created = await api.generateOrganizePlan({
         root_id: vals.root_id,
         strategy: vals.strategy,
         target_base_dir: vals.target_base_dir?.trim() || undefined,
         title: vals.title?.trim() || undefined,
+        exclude_prefixes: excludes,
       });
       message.success("已生成整理预览计划（只读，未修改任何文件）");
       setCreateOpen(false);
@@ -143,8 +148,9 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
           icon={<PlusOutlined />}
           onClick={() => {
             form.setFieldsValue({
-              root_id: roots[0]?.id,
-              strategy: "by_category_date",
+              root_id: roots.find((r) => r.path.startsWith("/data/user"))?.id || roots[0]?.id,
+              strategy: "junk_and_cache_cleanup",
+              exclude_prefixes: "myFiles/待分类删除, 待分类删除",
             });
             setCreateOpen(true);
           }}
@@ -209,8 +215,10 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
                         {st.label}
                       </span>
                     </div>
-                    <div style={{ fontSize: 12, color: "var(--ov-text-tertiary)", marginTop: 3 }}>
-                      共 {p.total_actions} 项变更 · 已执行 {p.completed_actions} 项 · 创建于{" "}
+                    <div className="ov-tabular" style={{ fontSize: 12, color: "var(--ov-text-tertiary)", marginTop: 3 }}>
+                      共 {p.total_actions} 项变更
+                      {p.total_bytes ? ` · 涉及 ${formatBytes(p.total_bytes)}` : ""} · 已执行{" "}
+                      {p.completed_actions} 项 · 创建于{" "}
                       {new Date(p.created_at).toLocaleString("zh-CN")}
                     </div>
                   </div>
@@ -294,11 +302,20 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
           <Form.Item name="strategy" label="归类整理策略" rules={[{ required: true }]}>
             <Select
               options={[
+                { value: "junk_and_cache_cleanup", label: "① 缓存与废弃物安全隔离（FCPX 渲染缓存 / tmp / 废弃日志）" },
+                { value: "priority_dedup_quarantine", label: "② 按目录优先级精确去重（保留主库，冗余副本进隔离区）" },
+                { value: "collection_safe_organize", label: "③ 合集保护 + 零散文件归类（不拆散影视/代码/工程）" },
                 { value: "by_category_date", label: "按文件大类 + 拍摄/修改年月（Photos/2026/2026-01/...）" },
                 { value: "by_ai_category", label: "按 AI 多模态识别场景归类（家庭照片 / 表情包 / 合同...）" },
-                { value: "dedup_quarantine", label: "重复文件安全隔离（保留 1 份，其余移入隔离区）" },
               ]}
             />
+          </Form.Item>
+          <Form.Item
+            name="exclude_prefixes"
+            label="排除保护目录（逗号分隔，绝不触碰）"
+            extra="默认已排除 myFiles/待分类删除，不与其他目录合并或归类"
+          >
+            <Input placeholder="myFiles/待分类删除, 待分类删除" />
           </Form.Item>
           <Form.Item
             name="target_base_dir"
