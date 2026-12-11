@@ -165,12 +165,27 @@ def _hamming_hex(h1: str, h2: str) -> int:
         return 64
 
 
+def _is_informative_phash(h: str) -> bool:
+    """Reject degenerate/blank/solid-color/black-frame dHash values."""
+    if not h or len(h) != 16:
+        return False
+    # Reject repeating 1-byte or 2-byte patterns (e.g. 0000..., ffff..., aaaa..., 5555...)
+    if len(set(h)) <= 2 or h == h[:2] * 8 or h == h[:4] * 4:
+        return False
+    try:
+        bits = int(h, 16).bit_count()
+    except ValueError:
+        return False
+    # Extremely low or high bit density indicates flat/black/white frames
+    return 6 <= bits <= 58
+
+
 async def find_visual_duplicates(
     session: AsyncSession,
-    max_distance: int = 8,
+    max_distance: int = 5,
     limit: int = 40,
 ) -> list[dict[str, Any]]:
-    """Cluster visually similar images/videos using 64-bit dHash Hamming distance."""
+    """Cluster visually similar STILL IMAGES using 64-bit dHash Hamming distance."""
     rows = (
         await session.execute(
             select(FileRecord)
@@ -178,12 +193,14 @@ async def find_visual_duplicates(
             .where(
                 FileRecord.is_deleted.is_(False),
                 FileRecord.phash.is_not(None),
-                FileRecord.category.in_(("image", "video")),
+                FileRecord.category == "image",
             )
             .order_by(FileRecord.size.desc())
             .limit(2000)
         )
     ).scalars().all()
+
+    rows = [r for r in rows if r.phash and _is_informative_phash(r.phash)]
 
     visited: set[int] = set()
     clusters: list[dict[str, Any]] = []

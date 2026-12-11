@@ -211,13 +211,15 @@ def _extract_media_ffprobe(
         except Exception:
             pass
 
-    # Extract representative keyframe for videos -> WebP thumbnail + dHash for VLM & visual dedup
+    # Extract a bright, non-black representative keyframe for videos
     ffmpeg = shutil.which("ffmpeg")
     if category == "video" and ffmpeg:
         try:
             thumbs_dir.mkdir(parents=True, exist_ok=True)
             thumb_file = thumbs_dir / f"{file_id}.webp"
-            seek_sec = min(3.0, max(0.0, float(res.metadata.get("duration_sec") or 0) * 0.15))
+            dur = float(res.metadata.get("duration_sec") or 0)
+            # Seek past typical black intro/fade-in (10% into video, capped at 30s)
+            seek_sec = min(30.0, max(1.0, dur * 0.10)) if dur > 2.0 else 0.0
             subprocess.run(
                 [
                     ffmpeg,
@@ -226,10 +228,10 @@ def _extract_media_ffprobe(
                     f"{seek_sec:.2f}",
                     "-i",
                     str(file_path),
-                    "-vframes",
-                    "1",
                     "-vf",
-                    f"scale='min({max_edge},iw)':-2",
+                    f"thumbnail=15,scale='min({max_edge},iw)':-2",
+                    "-frames:v",
+                    "1",
                     str(thumb_file),
                 ],
                 capture_output=True,

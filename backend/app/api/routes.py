@@ -363,7 +363,7 @@ async def analytics_duplicates(
 
 @router.get("/analytics/visual-duplicates")
 async def analytics_visual_duplicates(
-    max_distance: int = Query(default=8, ge=0, le=16),
+    max_distance: int = Query(default=5, ge=0, le=12),
     limit: int = Query(default=40, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):

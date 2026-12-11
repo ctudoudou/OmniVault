@@ -248,12 +248,18 @@ async def test_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.asyncio
 async def test_organizer_plan_execute_and_rollback(db: DatabaseManager, tmp_path: Path):
+    from PIL import ImageDraw
+
     share = tmp_path / "org_share"
     share.mkdir()
     src_img = share / "photo1.png"
     src_img2 = share / "photo1_similar.png"
-    Image.new("RGB", (800, 600), color=(40, 120, 220)).save(src_img)
-    Image.new("RGB", (400, 300), color=(40, 120, 220)).save(src_img2)
+    base = Image.new("RGB", (800, 600), color=(30, 80, 160))
+    draw = ImageDraw.Draw(base)
+    draw.rectangle([80, 60, 380, 420], fill=(240, 200, 60))
+    draw.ellipse([420, 140, 720, 500], fill=(210, 60, 90))
+    base.save(src_img)
+    base.resize((400, 300)).save(src_img2)
 
     async with db.session_factory() as session:
         root = WatchedRoot(name="OrgShare", path=str(share), access_mode="rw", privacy_policy="local_only")
