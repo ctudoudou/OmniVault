@@ -77,8 +77,6 @@ def _is_junk_or_cache(rel_path: str, filename: str) -> bool:
     low = norm.lower()
     if "transcoded media/" in low or "render files/" in low:
         return True
-    if "/tmp/" in f"/{low}":
-        return True
     if filename.lower().startswith("nextcloud.log") or filename.lower() == "owncloud.db":
         return True
     return False

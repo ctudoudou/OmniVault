@@ -302,7 +302,7 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
           <Form.Item name="strategy" label="归类整理策略" rules={[{ required: true }]}>
             <Select
               options={[
-                { value: "junk_and_cache_cleanup", label: "① 缓存与废弃物安全隔离（FCPX 渲染缓存 / tmp / 废弃日志）" },
+                { value: "junk_and_cache_cleanup", label: "① 缓存与废弃物安全隔离（FCPX 渲染缓存 / 废弃 Nextcloud 日志）" },
                 { value: "priority_dedup_quarantine", label: "② 按目录优先级精确去重（保留主库，冗余副本进隔离区）" },
                 { value: "collection_safe_organize", label: "③ 合集保护 + 零散文件归类（不拆散影视/代码/工程）" },
                 { value: "by_category_date", label: "按文件大类 + 拍摄/修改年月（Photos/2026/2026-01/...）" },
