@@ -14,6 +14,7 @@ from sqlalchemy.orm import selectinload
 
 from app.analytics.service import find_exact_duplicates
 from app.db.models import FileRecord, OrganizeAction, OrganizePlan, WatchedRoot, utcnow
+from app.scanner.scanner import compute_full_hash
 
 CATEGORY_FOLDER_MAP = {
     "image": "Photos",
@@ -158,7 +159,8 @@ async def generate_organize_plan(
                 continue
             if strategy == "priority_dedup_quarantine":
                 members.sort(key=lambda m: _priority_rank(m["rel_path"]))
-            # Keep highest-priority member, quarantine redundant copies
+            keep_src = root_path / members[0]["rel_path"]
+            # Keep highest-priority member, quarantine redundant copies (recording keep_path for full_hash check)
             for dup in members[1:]:
                 f = await session.get(FileRecord, dup["id"])
                 if not f:
@@ -174,6 +176,7 @@ async def generate_organize_plan(
                         expected_size=f.size,
                         expected_mtime_ns=f.mtime_ns,
                         status="pending",
+                        undo_payload={"keep_path": str(keep_src)},
                     )
                 )
                 if len(actions) >= max_actions:
@@ -310,6 +313,13 @@ async def execute_plan(session: AsyncSession, plan_id: int) -> dict[str, Any]:
     succeeded = 0
     failed = 0
     errors: list[str] = []
+    full_hash_cache: dict[str, str] = {}
+
+    async def _get_full_hash(p: Path) -> str:
+        key = str(p)
+        if key not in full_hash_cache:
+            full_hash_cache[key] = await asyncio.to_thread(compute_full_hash, p)
+        return full_hash_cache[key]
 
     for act in plan.actions:
         if act.status != "pending" or not act.dst_path:
@@ -326,10 +336,34 @@ async def execute_plan(session: AsyncSession, plan_id: int) -> dict[str, Any]:
             if dst.exists():
                 raise FileExistsError(f"Destination already exists: {dst}")
 
+            # Mandatory byte-for-byte full_hash verification for duplicate quarantine actions
+            keep_path_str = (
+                act.undo_payload.get("keep_path")
+                if isinstance(act.undo_payload, dict)
+                else None
+            )
+            verified_hash: str | None = None
+            if act.action_type == "quarantine" and keep_path_str:
+                keep_path = Path(keep_path_str)
+                if not keep_path.is_file():
+                    raise RuntimeError(f"保留主副本不存在，已自动跳过以防丢失: {keep_path}")
+                if keep_path.stat().st_size != st.st_size:
+                    raise RuntimeError("主副本与待隔离文件大小不一致，已自动跳过")
+                src_full = await _get_full_hash(src)
+                keep_full = await _get_full_hash(keep_path)
+                if src_full != keep_full:
+                    raise RuntimeError("全文件哈希不一致（仅采样相同），已自动跳过以防误伤")
+                verified_hash = src_full
+
             # Verify target directory is writable (blocks accidental execution on :ro mounts)
             await asyncio.to_thread(_safe_move_file, src, dst)
             act.status = "completed"
-            act.undo_payload = {"from": str(dst), "to": str(src)}
+            payload: dict[str, Any] = {"from": str(dst), "to": str(src)}
+            if keep_path_str:
+                payload["keep_path"] = keep_path_str
+            if verified_hash:
+                payload["verified_full_hash"] = verified_hash
+            act.undo_payload = payload
             succeeded += 1
         except OSError as exc:
             act.status = "failed"
