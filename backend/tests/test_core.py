@@ -178,12 +178,13 @@ async def test_pipeline_and_hybrid_search(db: DatabaseManager, tmp_path: Path):
         await session.commit()
 
         # Lexical + semantic hybrid hit
-        hits = await hybrid_search(
+        hits, total = await hybrid_search(
             session,
             query="合同",
             is_sqlite=True,
             query_vector=[0.98, 0.02, 0.0],
         )
+        assert total >= 1
         assert len(hits) >= 1
         assert hits[0].filename == "mortgage_2026.txt"
         assert hits[0].match_type == "hybrid"

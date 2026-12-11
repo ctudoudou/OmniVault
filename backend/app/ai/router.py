@@ -117,8 +117,9 @@ async def analyze_image_vlm(
 
     payload = {
         "model": model,
-        "temperature": 0.2,
-        "max_tokens": 512,
+        "temperature": 0.1,
+        "max_tokens": 240,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": [
             {
                 "role": "user",
@@ -134,7 +135,8 @@ async def analyze_image_vlm(
     async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
         resp = await client.post(url, headers=_headers(provider), json=payload)
         resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
+        msg = resp.json()["choices"][0]["message"]
+        content = msg.get("content") or msg.get("reasoning_content") or ""
 
     parsed = _parse_json_response(content)
     return AnalysisOutput(
@@ -169,15 +171,17 @@ async def analyze_text_llm(
 
     payload = {
         "model": model,
-        "temperature": 0.2,
-        "max_tokens": 512,
+        "temperature": 0.1,
+        "max_tokens": 240,
+        "chat_template_kwargs": {"enable_thinking": False},
         "messages": [{"role": "user", "content": prompt}],
     }
     url = f"{provider.base_url.rstrip('/')}/chat/completions"
     async with httpx.AsyncClient(timeout=settings.ai_timeout_seconds) as client:
         resp = await client.post(url, headers=_headers(provider), json=payload)
         resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
+        msg = resp.json()["choices"][0]["message"]
+        content = msg.get("content") or msg.get("reasoning_content") or ""
 
     parsed = _parse_json_response(content)
     return AnalysisOutput(

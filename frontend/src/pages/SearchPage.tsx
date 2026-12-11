@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Empty, Segmented, Spin, Typography } from "antd";
+import { Empty, Pagination, Segmented, Spin, Typography } from "antd";
 import {
   AppstoreOutlined,
   CodeOutlined,
@@ -50,16 +50,33 @@ interface Props {
 export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
   const [category, setCategory] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(48);
+  const [total, setTotal] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // Reset to page 1 when search query or category changes
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, category]);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     api
-      .search(searchQuery, category)
+      .search(searchQuery, category, pageSize, (page - 1) * pageSize)
       .then((res) => {
-        if (!cancelled) setHits(res.items);
+        if (!cancelled) {
+          setHits(Array.isArray(res?.items) ? res.items : []);
+          setTotal(Number(res?.total || 0));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHits([]);
+          setTotal(0);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -67,7 +84,7 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
     return () => {
       cancelled = true;
     };
-  }, [searchQuery, category]);
+  }, [searchQuery, category, page, pageSize]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
@@ -86,7 +103,7 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
             {searchQuery ? `“${searchQuery}” 的检索结果` : "浏览与语义检索"}
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
-            共找到 {hits.length} 个文件 · 支持自然语言、OCR 文字与标签混合检索
+            共 {total.toLocaleString()} 个文件（当前第 {page} 页，每页 {pageSize} 条）· 支持自然语言、OCR 文字与标签混合检索
           </p>
         </div>
 
@@ -318,6 +335,25 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
           </div>
         )}
       </Spin>
+
+      {total > pageSize && (
+        <div style={{ display: "flex", justifyContent: "center", paddingTop: 8 }}>
+          <Pagination
+            current={page}
+            pageSize={pageSize}
+            total={total}
+            showSizeChanger
+            showQuickJumper
+            pageSizeOptions={[24, 48, 96, 192]}
+            showTotal={(t) => `共 ${t.toLocaleString()} 项`}
+            onChange={(p, ps) => {
+              setPage(p);
+              if (ps !== pageSize) setPageSize(ps);
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

@@ -29,7 +29,7 @@ class Settings(BaseSettings):
     worker_concurrency: int = 2
 
     # Preprocessing settings
-    thumbnail_max_edge: int = 1024
+    thumbnail_max_edge: int = 512
     max_text_extract_bytes: int = 2 * 1024 * 1024  # 2MB
     chunk_size: int = 800
     chunk_overlap: int = 120

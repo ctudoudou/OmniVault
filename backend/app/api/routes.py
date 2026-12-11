@@ -274,18 +274,20 @@ async def search_files(
     q: str = Query(default=""),
     category: str | None = Query(default=None),
     root_id: int | None = Query(default=None),
-    limit: int = Query(default=30, ge=1, le=200),
+    limit: int = Query(default=48, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    hits = await hybrid_search(
+    hits, total = await hybrid_search(
         db,
         query=q,
         category=category,
         root_id=root_id,
         is_sqlite=db_manager.is_sqlite,
         limit=limit,
+        offset=offset,
     )
-    return {"items": [asdict(h) for h in hits], "total": len(hits)}
+    return {"items": [asdict(h) for h in hits], "total": total, "limit": limit, "offset": offset}
 
 
 @router.get("/files/{file_id}")

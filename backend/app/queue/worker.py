@@ -5,7 +5,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -268,8 +268,16 @@ async def process_file_job(
         if await _try_rule_classify_binary(session, file_rec, is_sqlite=is_sqlite):
             return
 
-    # 1. Local preprocessing & extraction
-    ext_res = await extract_file(abs_path, file_rec.id, file_rec.category, thumbs_dir=thumbs_dir)
+    # 1. Local preprocessing & extraction (with timeout guard against corrupt/huge files)
+    try:
+        ext_res = await asyncio.wait_for(
+            extract_file(abs_path, file_rec.id, file_rec.category, thumbs_dir=thumbs_dir),
+            timeout=45.0,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("Extraction timed out for file %s (%s)", file_rec.id, file_rec.filename)
+        ext_res = await extract_file(abs_path, file_rec.id, "other", thumbs_dir=thumbs_dir)
+
     if ext_res.thumb_path:
         file_rec.thumb_path = ext_res.thumb_path
     if ext_res.phash:
@@ -287,7 +295,7 @@ async def process_file_job(
     file_rec.status = "extracted"
     await session.flush()
 
-    # 2. AI multimodal understanding (optional if no provider configured)
+    # 2. AI multimodal understanding (reserve heavy VLM/LLM for image/video/document/ebook)
     ai_out: AnalysisOutput | None = None
     tag_names: list[str] = []
     try:
@@ -297,7 +305,7 @@ async def process_file_job(
                 ai_out = await analyze_image_vlm(
                     vlm_provider, Path(ext_res.thumb_path), file_rec.filename, ext_res.metadata
                 )
-        elif ext_res.extracted_text:
+        elif file_rec.category in ("document", "ebook") and ext_res.extracted_text:
             llm_provider = await select_provider(session, "llm", root.privacy_policy)
             if llm_provider:
                 ai_out = await analyze_text_llm(
@@ -370,9 +378,10 @@ class BackgroundWorker:
 
     def __init__(self, manager: DatabaseManager | None = None) -> None:
         self.manager = manager or db_manager
-        self._task: asyncio.Task[None] | None = None
+        self._worker_tasks: list[asyncio.Task[None]] = []
         self._scheduler_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
+        self._claim_lock = asyncio.Lock()
         self.paused = False
         self.scanning_roots: set[int] = set()
         self.last_scan_summaries: dict[int, dict[str, int | str]] = {}
@@ -415,8 +424,12 @@ class BackgroundWorker:
 
     def start(self) -> None:
         self._stop_event.clear()
-        if self._task is None or self._task.done():
-            self._task = asyncio.create_task(self._run_loop(), name="omnivault-worker")
+        if not self._worker_tasks or all(t.done() for t in self._worker_tasks):
+            # Spawn 4 independent non-blocking worker slots (each checks dynamic concurrency)
+            self._worker_tasks = [
+                asyncio.create_task(self._worker_slot_loop(slot), name=f"omnivault-worker-{slot}")
+                for slot in range(4)
+            ]
         if self._scheduler_task is None or self._scheduler_task.done():
             self._scheduler_task = asyncio.create_task(
                 self._scheduler_loop(), name="omnivault-scheduler"
@@ -424,18 +437,33 @@ class BackgroundWorker:
 
     async def stop(self) -> None:
         self._stop_event.set()
-        for t in (self._task, self._scheduler_task):
+        for t in [*self._worker_tasks, self._scheduler_task]:
             if t is not None:
                 t.cancel()
                 try:
                     await t
                 except asyncio.CancelledError:
                     pass
-        self._task = None
+        self._worker_tasks = []
         self._scheduler_task = None
+
+    async def _recover_stale_jobs(self) -> None:
+        if self.manager.session_factory is None:
+            return
+        try:
+            async with self.manager.session_factory() as session:
+                res = await session.execute(
+                    update(Job).where(Job.status == "running").values(status="queued")
+                )
+                await session.commit()
+                if res.rowcount:
+                    logger.info("Recovered %s stale running jobs back to queued.", res.rowcount)
+        except Exception as exc:
+            logger.warning("Failed to recover stale jobs: %s", exc)
 
     async def _scheduler_loop(self) -> None:
         logger.info("OmniVault periodic auto-scan scheduler started.")
+        await self._recover_stale_jobs()
         while not self._stop_event.is_set():
             try:
                 if not self.paused and self.manager.session_factory is not None:
@@ -444,61 +472,73 @@ class BackgroundWorker:
                         for r in roots:
                             if is_root_scan_due(r):
                                 logger.info("Auto-scan triggered for root '%s' (%s)", r.name, r.scan_cron)
-                                try:
-                                    await scan_root(session, r.id)
-                                except Exception as exc:
-                                    logger.warning("Auto-scan failed for root '%s': %s", r.name, exc)
+                                self.start_background_scan(r.id)
             except Exception as exc:
                 logger.warning("Scheduler loop error: %s", exc)
             await asyncio.sleep(60)
 
-    async def _run_loop(self) -> None:
-        logger.info("OmniVault background worker started.")
+    async def _worker_slot_loop(self, slot: int) -> None:
+        logger.info("OmniVault worker slot %s started.", slot)
+        # Small stagger so slot 0 recovers stale jobs first
+        await asyncio.sleep(0.3 * slot)
         while not self._stop_event.is_set():
             if self.paused:
                 await asyncio.sleep(settings.worker_poll_interval)
                 continue
 
-            # Respect Quiet Hours policy
             if self.manager.session_factory is not None:
                 async with self.manager.session_factory() as session:
                     policy = await get_automation_policy(session)
-                if not is_within_run_window(policy):
-                    await asyncio.sleep(30)
+                if not is_within_run_window(policy) or slot >= max(1, policy.worker_concurrency):
+                    await asyncio.sleep(5)
                     continue
-                concurrency = max(1, min(policy.worker_concurrency, 8))
-            else:
-                concurrency = 1
 
-            results = await asyncio.gather(*(self.run_one_job() for _ in range(concurrency)))
-            if not any(results):
+            processed = await self.run_one_job()
+            if not processed:
                 await asyncio.sleep(settings.worker_poll_interval)
 
     async def run_one_job(self) -> bool:
         if self.manager.session_factory is None:
             return False
 
+        job_id: int | None = None
+        job_type: str = ""
+        file_id: int | None = None
+
+        # Atomic claim: PostgreSQL FOR UPDATE SKIP LOCKED (or asyncio.Lock for SQLite)
+        async with self._claim_lock:
+            async with self.manager.session_factory() as session:
+                now = utcnow()
+                stmt = (
+                    select(Job)
+                    .where(Job.status == "queued", Job.run_after <= now)
+                    .order_by(Job.priority.desc(), Job.id.asc())
+                    .limit(1)
+                )
+                if not self.manager.is_sqlite:
+                    stmt = stmt.with_for_update(skip_locked=True)
+
+                job = (await session.execute(stmt)).scalar_one_or_none()
+                if job is None:
+                    return False
+
+                job.status = "running"
+                job.attempts += 1
+                job_id = job.id
+                job_type = job.job_type
+                file_id = job.file_id
+                await session.commit()
+
+        # Execute claimed job in its own clean session without holding claim lock
         async with self.manager.session_factory() as session:
-            now = utcnow()
-            stmt = (
-                select(Job)
-                .where(Job.status == "queued", Job.run_after <= now)
-                .order_by(Job.priority.desc(), Job.id.asc())
-                .limit(1)
-            )
-            job = (await session.execute(stmt)).scalar_one_or_none()
+            job = await session.get(Job, job_id)
             if job is None:
                 return False
-
-            job.status = "running"
-            job.attempts += 1
-            await session.commit()
-
             try:
-                if job.job_type == "process_file" and job.file_id is not None:
+                if job_type == "process_file" and file_id is not None:
                     await process_file_job(
                         session,
-                        job.file_id,
+                        file_id,
                         is_sqlite=self.manager.is_sqlite,
                         thumbs_dir=self.manager.cfg.resolved_thumbs_dir,
                     )
@@ -507,14 +547,17 @@ class BackgroundWorker:
                 await session.commit()
             except Exception as exc:
                 logger.exception("Job %s failed: %s", job.id, exc)
-                job.last_error = str(exc)
-                if job.attempts >= job.max_attempts:
-                    job.status = "failed"
-                else:
-                    backoff = 10 * (2 ** (job.attempts - 1))
-                    job.status = "queued"
-                    job.run_after = utcnow() + timedelta(seconds=backoff)
-                await session.commit()
+                await session.rollback()
+                job = await session.get(Job, job_id)
+                if job is not None:
+                    job.last_error = str(exc)
+                    if job.attempts >= job.max_attempts:
+                        job.status = "failed"
+                    else:
+                        backoff = 10 * (2 ** (job.attempts - 1))
+                        job.status = "queued"
+                        job.run_after = utcnow() + timedelta(seconds=backoff)
+                    await session.commit()
             return True
 
 

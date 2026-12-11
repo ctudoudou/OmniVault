@@ -258,11 +258,15 @@ export const api = {
       `/api/roots/${id}/scan`,
       { method: "POST" }
     ),
-  search: (q: string, category?: string) => {
+  search: (q: string, category?: string, limit = 48, offset = 0) => {
     const params = new URLSearchParams();
     if (q) params.set("q", q);
     if (category) params.set("category", category);
-    return req<{ items: SearchHit[]; total: number }>(`/api/search?${params.toString()}`);
+    params.set("limit", String(limit));
+    params.set("offset", String(offset));
+    return req<{ items: SearchHit[]; total: number; limit: number; offset: number }>(
+      `/api/search?${params.toString()}`
+    );
   },
   fileDetail: (id: number) => req<FileDetail>(`/api/files/${id}`),
   providers: () => req<AIProvider[]>("/api/providers"),

@@ -4,7 +4,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -130,16 +130,19 @@ async def hybrid_search(
     root_id: int | None = None,
     is_sqlite: bool = True,
     query_vector: list[float] | None = None,
-    limit: int = 30,
-) -> list[SearchHit]:
+    limit: int = 48,
+    offset: int = 0,
+) -> tuple[list[SearchHit], int]:
     rrf_k = 60.0
     scores: dict[int, float] = {}
     sources: dict[int, set[str]] = {}
+    total_count = 0
 
     if query.strip() or query_vector is not None:
-        lex_ids = await _lexical_search(session, query, is_sqlite=is_sqlite, limit=limit * 2)
+        fetch_lim = min(400, max((offset + limit) * 2, 80))
+        lex_ids = await _lexical_search(session, query, is_sqlite=is_sqlite, limit=fetch_lim)
         sem_ids = await _semantic_search(
-            session, query, query_vector=query_vector, limit=limit * 2
+            session, query, query_vector=query_vector, limit=fetch_lim
         )
 
         for rank, fid in enumerate(lex_ids, start=1):
@@ -151,7 +154,7 @@ async def hybrid_search(
             sources.setdefault(fid, set()).add("semantic")
 
         if not scores:
-            return []
+            return [], 0
 
         candidate_ids = list(scores.keys())
         stmt = (
@@ -162,7 +165,14 @@ async def hybrid_search(
             )
             .where(FileRecord.id.in_(candidate_ids), FileRecord.is_deleted.is_(False))
         )
+        if category:
+            stmt = stmt.where(FileRecord.category == category)
+        if root_id is not None:
+            stmt = stmt.where(FileRecord.root_id == root_id)
+        files = (await session.execute(stmt)).scalars().all()
+        total_count = len(files)
     else:
+        count_stmt = select(func.count(FileRecord.id)).where(FileRecord.is_deleted.is_(False))
         stmt = (
             select(FileRecord)
             .options(
@@ -170,16 +180,17 @@ async def hybrid_search(
                 selectinload(FileRecord.file_tags).selectinload(FileTag.tag),
             )
             .where(FileRecord.is_deleted.is_(False))
-            .order_by(FileRecord.updated_at.desc())
-            .limit(limit)
+            .order_by(FileRecord.updated_at.desc(), FileRecord.id.desc())
         )
+        if category:
+            count_stmt = count_stmt.where(FileRecord.category == category)
+            stmt = stmt.where(FileRecord.category == category)
+        if root_id is not None:
+            count_stmt = count_stmt.where(FileRecord.root_id == root_id)
+            stmt = stmt.where(FileRecord.root_id == root_id)
 
-    if category:
-        stmt = stmt.where(FileRecord.category == category)
-    if root_id is not None:
-        stmt = stmt.where(FileRecord.root_id == root_id)
-
-    files = (await session.execute(stmt)).scalars().all()
+        total_count = int((await session.execute(count_stmt)).scalar() or 0)
+        files = (await session.execute(stmt.offset(offset).limit(limit))).scalars().all()
 
     hits: list[SearchHit] = []
     for f in files:
@@ -211,4 +222,5 @@ async def hybrid_search(
 
     if query.strip() or query_vector is not None:
         hits.sort(key=lambda h: h.score, reverse=True)
-    return hits[:limit]
+        return hits[offset : offset + limit], total_count
+    return hits, total_count
