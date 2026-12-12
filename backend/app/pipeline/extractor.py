@@ -129,7 +129,11 @@ def _extract_plain_text(file_path: Path, max_bytes: int) -> ExtractionResult:
     res = ExtractionResult()
     with file_path.open("rb") as f:
         raw = f.read(max_bytes)
-    text = raw.decode("utf-8", errors="replace")
+    # Detect binary files (e.g. MPEG-TS .ts video misnamed as code) by NUL byte in header
+    if b"\x00" in raw[:4096]:
+        res.metadata["binary_skipped"] = True
+        return res
+    text = raw.decode("utf-8", errors="replace").replace("\x00", "")
     res.metadata["char_count"] = len(text)
     res.extracted_text = text
     return res

@@ -241,6 +241,7 @@ async def process_file_job(
     is_sqlite: bool = True,
     thumbs_dir: Path | None = None,
     policy: AutomationPolicy | None = None,
+    force_reanalyze: bool = False,
 ) -> None:
     file_rec = await session.get(FileRecord, file_id)
     if file_rec is None or file_rec.is_deleted:
@@ -259,7 +260,7 @@ async def process_file_job(
     active_policy = policy or await get_automation_policy(session)
 
     # 0a. Fast-path: Reuse AI results from an identical already-analyzed file
-    if active_policy.reuse_duplicate_ai:
+    if active_policy.reuse_duplicate_ai and not force_reanalyze:
         if await _try_reuse_duplicate_analysis(session, file_rec, is_sqlite=is_sqlite):
             return
 
@@ -290,7 +291,7 @@ async def process_file_job(
         analysis = FileAnalysis(file_id=file_rec.id)
         session.add(analysis)
 
-    analysis.extracted_text = ext_res.extracted_text or analysis.extracted_text
+    analysis.extracted_text = (ext_res.extracted_text or analysis.extracted_text or "").replace("\x00", "") or None
     analysis.metadata_json = ext_res.metadata or analysis.metadata_json
     file_rec.status = "extracted"
     await session.flush()
@@ -303,7 +304,12 @@ async def process_file_job(
             vlm_provider = await select_provider(session, "vlm", root.privacy_policy)
             if vlm_provider:
                 ai_out = await analyze_image_vlm(
-                    vlm_provider, Path(ext_res.thumb_path), file_rec.filename, ext_res.metadata
+                    vlm_provider,
+                    Path(ext_res.thumb_path),
+                    file_rec.filename,
+                    ext_res.metadata,
+                    category=file_rec.category,
+                    rel_path=file_rec.rel_path,
                 )
         elif file_rec.category in ("document", "ebook") and ext_res.extracted_text:
             llm_provider = await select_provider(session, "llm", root.privacy_policy)
@@ -314,6 +320,7 @@ async def process_file_job(
                     file_rec.filename,
                     file_rec.category,
                     ext_res.metadata,
+                    rel_path=file_rec.rel_path,
                 )
     except PrivacyPolicyViolationError as exc:
         logger.warning("Privacy policy blocked AI for file %s: %s", file_rec.id, exc)
@@ -482,20 +489,26 @@ class BackgroundWorker:
         # Small stagger so slot 0 recovers stale jobs first
         await asyncio.sleep(0.3 * slot)
         while not self._stop_event.is_set():
-            if self.paused:
-                await asyncio.sleep(settings.worker_poll_interval)
-                continue
-
-            if self.manager.session_factory is not None:
-                async with self.manager.session_factory() as session:
-                    policy = await get_automation_policy(session)
-                if not is_within_run_window(policy) or slot >= max(1, policy.worker_concurrency):
-                    await asyncio.sleep(5)
+            try:
+                if self.paused:
+                    await asyncio.sleep(settings.worker_poll_interval)
                     continue
 
-            processed = await self.run_one_job()
-            if not processed:
-                await asyncio.sleep(settings.worker_poll_interval)
+                if self.manager.session_factory is not None:
+                    async with self.manager.session_factory() as session:
+                        policy = await get_automation_policy(session)
+                    if not is_within_run_window(policy) or slot >= max(1, policy.worker_concurrency):
+                        await asyncio.sleep(5)
+                        continue
+
+                processed = await self.run_one_job()
+                if not processed:
+                    await asyncio.sleep(settings.worker_poll_interval)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.exception("Worker slot %s loop error (auto-recovering): %s", slot, exc)
+                await asyncio.sleep(3)
 
     async def run_one_job(self) -> bool:
         if self.manager.session_factory is None:
@@ -535,22 +548,23 @@ class BackgroundWorker:
             if job is None:
                 return False
             try:
-                if job_type == "process_file" and file_id is not None:
+                if job_type in ("process_file", "reanalyze") and file_id is not None:
                     await process_file_job(
                         session,
                         file_id,
                         is_sqlite=self.manager.is_sqlite,
                         thumbs_dir=self.manager.cfg.resolved_thumbs_dir,
+                        force_reanalyze=(job_type == "reanalyze"),
                     )
                 job.status = "completed"
                 job.last_error = None
                 await session.commit()
             except Exception as exc:
-                logger.exception("Job %s failed: %s", job.id, exc)
+                logger.exception("Job %s failed: %s", job_id, exc)
                 await session.rollback()
                 job = await session.get(Job, job_id)
                 if job is not None:
-                    job.last_error = str(exc)
+                    job.last_error = str(exc).replace("\x00", "")[:2000]
                     if job.attempts >= job.max_attempts:
                         job.status = "failed"
                     else:

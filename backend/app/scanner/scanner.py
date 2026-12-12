@@ -109,12 +109,16 @@ class ScanSummary:
     errors: int = 0
 
 
-def classify_file(path: Path) -> tuple[str, str, str]:
+def classify_file(path: Path, size: int = 0) -> tuple[str, str, str]:
     raw_ext = path.suffix.lower()
     ext = raw_ext[:32]
     mime, _ = mimetypes.guess_type(path.name)
     mime = (mime or "application/octet-stream")[:128]
-    category = EXT_CATEGORY_MAP.get(raw_ext)
+    # Disambiguate .ts: MPEG-TS video (>1MB) vs TypeScript source
+    if raw_ext == ".ts" and size > 1024 * 1024:
+        category = "video"
+    else:
+        category = EXT_CATEGORY_MAP.get(raw_ext)
     if not category:
         if mime.startswith("image/"):
             category = "image"
@@ -217,7 +221,7 @@ def _walk_directory(root_path: Path) -> tuple[list[_DiscoveredFile], int]:
                         elif entry.is_file(follow_symlinks=False):
                             st = entry.stat(follow_symlinks=False)
                             p = Path(entry.path)
-                            ext, mime, cat = classify_file(p)
+                            ext, mime, cat = classify_file(p, st.st_size)
                             parent = os.path.dirname(rel) or "."
                             discovered.append(
                                 _DiscoveredFile(
