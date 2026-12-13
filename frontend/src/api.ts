@@ -282,6 +282,13 @@ export const api = {
     );
   },
   fileDetail: (id: number) => req<FileDetail>(`/api/files/${id}`),
+  reanalyzeFile: (id: number) =>
+    req<{ status: string; file_id: number }>(`/api/files/${id}/reanalyze`, { method: "POST" }),
+  reanalyzeBatch: (body: { category?: string; ai_category?: string; root_id?: number }) =>
+    req<{ matched: number; queued: number }>("/api/files/reanalyze-batch", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }),
   providers: () => req<AIProvider[]>("/api/providers"),
   addProvider: (body: Record<string, unknown>) =>
     req<{ id: number }>("/api/providers", { method: "POST", body: JSON.stringify(body) }),

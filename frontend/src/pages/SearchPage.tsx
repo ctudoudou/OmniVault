@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Empty, Pagination, Segmented, Spin, Typography } from "antd";
+import { Button, Dropdown, Empty, Pagination, Segmented, Space, Spin, Typography, message } from "antd";
 import {
   AppstoreOutlined,
   CodeOutlined,
@@ -8,6 +8,7 @@ import {
   FileTextOutlined,
   FileZipOutlined,
   ReadOutlined,
+  ReloadOutlined,
   SoundOutlined,
   UnorderedListOutlined,
   VideoCameraOutlined,
@@ -55,6 +56,26 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
   const [total, setTotal] = useState(0);
   const [hits, setHits] = useState<SearchHit[]>([]);
   const [loading, setLoading] = useState(false);
+  const [reanalyzing, setReanalyzing] = useState(false);
+
+  const handleBatchReanalyze = async (
+    body: { category?: string; ai_category?: string },
+    label: string
+  ) => {
+    setReanalyzing(true);
+    try {
+      const res = await api.reanalyzeBatch(body);
+      if (res.matched === 0) {
+        message.info(`没有匹配的${label}`);
+      } else {
+        message.success(`已将 ${res.queued} / ${res.matched} 个${label}加入重新分析队列`);
+      }
+    } catch (err) {
+      message.error(`批量重新分析失败: ${(err as Error).message}`);
+    } finally {
+      setReanalyzing(false);
+    }
+  };
 
   // Reset to page 1 when search query or category changes
   useEffect(() => {
@@ -107,14 +128,43 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
           </p>
         </div>
 
-        <Segmented
-          value={viewMode}
-          onChange={(v) => setViewMode(v as "grid" | "list")}
-          options={[
-            { value: "grid", icon: <AppstoreOutlined />, label: "网格" },
-            { value: "list", icon: <UnorderedListOutlined />, label: "列表" },
-          ]}
-        />
+        <Space size={10}>
+          <Dropdown
+            trigger={["click"]}
+            menu={{
+              items: [
+                {
+                  key: "video-screenshot",
+                  label: "重分析误归类视频（视频 → 截图）",
+                  onClick: () =>
+                    handleBatchReanalyze(
+                      { category: "video", ai_category: "截图" },
+                      "误归类视频"
+                    ),
+                },
+                {
+                  key: "all-videos",
+                  label: "重新分析全部视频",
+                  onClick: () =>
+                    handleBatchReanalyze({ category: "video" }, "视频文件"),
+                },
+              ],
+            }}
+          >
+            <Button icon={<ReloadOutlined />} loading={reanalyzing}>
+              批量重新分析
+            </Button>
+          </Dropdown>
+
+          <Segmented
+            value={viewMode}
+            onChange={(v) => setViewMode(v as "grid" | "list")}
+            options={[
+              { value: "grid", icon: <AppstoreOutlined />, label: "网格" },
+              { value: "list", icon: <UnorderedListOutlined />, label: "列表" },
+            ]}
+          />
+        </Space>
       </div>
 
       {/* Category Pills */}

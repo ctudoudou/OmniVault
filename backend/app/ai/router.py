@@ -96,23 +96,55 @@ def _parse_json_response(raw_text: str) -> dict[str, Any]:
     return {"summary": text[:500], "tags": []}
 
 
+def _build_vlm_prompt(
+    filename: str,
+    category: str = "image",
+    rel_path: str | None = None,
+    metadata: dict[str, Any] | None = None,
+) -> str:
+    path_line = f"相对路径: {rel_path}\n" if rel_path else ""
+    meta_str = json.dumps(metadata or {}, ensure_ascii=False)
+
+    if category == "video":
+        return (
+            "你是 NAS 文件智能整理助手。注意：这张图片是从【视频文件】中抽取的代表性关键帧，原文件是视频而非静态图片或截图。\n"
+            "请结合关键帧画面、原文件名、目录路径和视频元数据，判断该视频的真实内容与归档分类，并严格返回 JSON（不要输出多余解释）：\n"
+            '{"summary": "中文简明描述视频内容(1-2句，不要写成截图)", '
+            '"ocr_text": "画面中可见字幕或文字(无则空字符串)", '
+            '"tags": ["3到8个简短中文或英文标签，勿加截图标签"], '
+            '"ai_category": "视频归档大类(如 动漫番剧/电影/电视剧/纪录片/实拍视频/家庭录像/录屏教程/短视频/MV演唱会)", '
+            '"suggested_name": "不含扩展名的简洁建议文件名"}\n'
+            f"文件类型: 视频\n原文件名: {filename}\n{path_line}元数据: {meta_str}"
+        )
+
+    return (
+        "你是 NAS 文件智能整理助手。请结合图片画面、原文件名、目录路径和元数据，分析这张图片并严格返回 JSON（不要输出多余解释）：\n"
+        '{"summary": "中文简明描述(1-2句)", "ocr_text": "图中可见文字(无则空字符串)", '
+        '"tags": ["3到8个简短中文或英文标签"], '
+        '"ai_category": "场景大类(如 家庭照片/旅行风景/截图/证件/票据/设计素材/表情包/动漫壁纸)", '
+        '"suggested_name": "不含扩展名的简洁建议文件名"}\n'
+        f"文件类型: 图片\n原文件名: {filename}\n{path_line}元数据: {meta_str}"
+    )
+
+
 async def analyze_image_vlm(
     provider: AIProvider,
     thumb_path: Path,
     filename: str,
     metadata: dict[str, Any] | None = None,
+    category: str = "image",
+    rel_path: str | None = None,
 ) -> AnalysisOutput:
     model = provider.vlm_model or provider.llm_model
     assert model is not None
     b64 = base64.b64encode(thumb_path.read_bytes()).decode("ascii")
     mime = "image/webp" if thumb_path.suffix.lower() == ".webp" else "image/jpeg"
 
-    prompt = (
-        "你是 NAS 文件智能整理助手。请分析这张图片并严格返回 JSON（不要输出多余解释）：\n"
-        '{"summary": "中文简明描述(1-2句)", "ocr_text": "图中可见文字(无则空字符串)", '
-        '"tags": ["3到8个简短中文或英文标签"], "ai_category": "场景大类(如 家庭照片/旅行/截图/证件/票据/设计素材)", '
-        '"suggested_name": "不含扩展名的简洁建议文件名"}\n'
-        f"原文件名: {filename}\n元数据: {json.dumps(metadata or {}, ensure_ascii=False)}"
+    prompt = _build_vlm_prompt(
+        filename=filename,
+        category=category,
+        rel_path=rel_path,
+        metadata=metadata,
     )
 
     payload = {
@@ -155,16 +187,18 @@ async def analyze_text_llm(
     filename: str,
     category: str,
     metadata: dict[str, Any] | None = None,
+    rel_path: str | None = None,
 ) -> AnalysisOutput:
     model = provider.llm_model or provider.vlm_model
     assert model is not None
     snippet = text[:6000]
+    path_line = f"相对路径: {rel_path}\n" if rel_path else ""
     prompt = (
         "你是 NAS 文件智能整理助手。请根据以下文件内容摘要并严格返回 JSON（不要输出多余解释）：\n"
         '{"summary": "中文内容摘要(1-3句)", "tags": ["3到8个关键词标签"], '
         '"ai_category": "归档大类(如 合同财务/技术文档/电子书/代码项目/备份压缩包)", '
         '"suggested_name": "不含扩展名的简洁建议文件名"}\n'
-        f"文件名: {filename}\n文件类型: {category}\n"
+        f"文件名: {filename}\n文件类型: {category}\n{path_line}"
         f"元数据: {json.dumps(metadata or {}, ensure_ascii=False)}\n"
         f"内容片段:\n{snippet}"
     )

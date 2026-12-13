@@ -400,7 +400,11 @@ function OmniVaultShell({
         </main>
       </div>
 
-      <FileDetailDrawer file={selectedFile} onClose={() => setSelectedFile(null)} />
+      <FileDetailDrawer
+        file={selectedFile}
+        onClose={() => setSelectedFile(null)}
+        onRefresh={handleOpenFile}
+      />
       <AutomationSettingsDrawer
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}

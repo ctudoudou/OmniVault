@@ -462,3 +462,138 @@ async def test_priority_dedup_junk_cleanup_and_exclude_protection(db: DatabaseMa
         ).scalars().all()
         assert len(dedup_acts) == 1
         assert "backup/tenet_copy.mkv" in dedup_acts[0].src_path
+        assert dedup_acts[0].undo_payload is not None
+        assert "Movie/tenet.mkv" in dedup_acts[0].undo_payload["keep_path"]
+
+        # 3. Verify byte-for-byte full_hash blocks false positive where head/mid/tail match but middle differs!
+        # Construct two 300KB files with identical first 64KB, middle 64KB, last 64KB, but 1 differing byte at offset 70KB
+        buf_a = bytearray(b"A" * (300 * 1024))
+        buf_b = bytearray(buf_a)
+        buf_b[70 * 1024] = ord("Z")
+        (share / "Movie" / "almost.bin").write_bytes(buf_a)
+        (share / "backup" / "almost_diff.bin").write_bytes(buf_b)
+        await scan_root(session, root.id)
+
+        p_check = await generate_organize_plan(
+            session, root_id=root.id, strategy="priority_dedup_quarantine", exclude_prefixes=["待分类删除"]
+        )
+        res = await execute_plan(session, p_check.id)
+        # tenet_copy.mkv (true identical) succeeds; almost_diff.bin (1-byte diff) MUST be blocked!
+        assert res["succeeded"] == 1
+        assert res["failed"] == 1
+        assert (share / "backup" / "almost_diff.bin").is_file()
+        assert not (share / "backup" / "tenet_copy.mkv").is_file()
+
+
+def test_build_vlm_prompt_distinguishes_video_and_image():
+    from app.ai.router import _build_vlm_prompt
+
+    video_prompt = _build_vlm_prompt(
+        filename="相反的你和我 第二季 - S02E06 [1080p][HEVC].mkv",
+        category="video",
+        rel_path="library/anime/相反的你和我 第二季 (2026)/Season 02/相反的你和我 第二季 - S02E06 [1080p][HEVC].mkv",
+        metadata={"duration_sec": 1440.0, "width": 1920, "height": 1080},
+    )
+    assert "视频文件" in video_prompt
+    assert "动漫番剧" in video_prompt
+    assert "文件类型: 视频" in video_prompt
+    assert "library/anime/" in video_prompt
+    assert "家庭照片/旅行" not in video_prompt
+
+    image_prompt = _build_vlm_prompt(
+        filename="IMG_0001.jpg",
+        category="image",
+        rel_path="Photos/2026/IMG_0001.jpg",
+    )
+    assert "文件类型: 图片" in image_prompt
+    assert "家庭照片" in image_prompt
+    assert "Photos/2026/IMG_0001.jpg" in image_prompt
+
+
+@pytest.mark.asyncio
+async def test_reanalyze_single_and_batch_endpoints(tmp_path: Path, monkeypatch):
+    from sqlalchemy import select
+
+    from app.api import routes as routes_mod
+    from app.db import session as session_mod
+    from app.db.models import FileAnalysis, Job
+    from app.main import create_app
+
+    cfg = Settings(
+        db_backend="sqlite",
+        config_dir=tmp_path / "cfg",
+        cache_dir=tmp_path / "cache",
+        enable_worker=False,
+    )
+    test_db = DatabaseManager(cfg)
+    test_db.init_engine()
+    await test_db.create_tables()
+    monkeypatch.setattr(session_mod, "db_manager", test_db)
+    monkeypatch.setattr(routes_mod, "db_manager", test_db)
+
+    async with test_db.session_factory() as session:
+        root = WatchedRoot(name="Anime", path=str(tmp_path), access_mode="ro", privacy_policy="local_only")
+        session.add(root)
+        await session.flush()
+
+        f_vid_bad = FileRecord(
+            root_id=root.id,
+            rel_path="anime/ep06.mkv",
+            parent_dir="anime",
+            filename="ep06.mkv",
+            ext=".mkv",
+            mime_type="video/x-matroska",
+            category="video",
+            size=1024,
+            mtime_ns=1,
+            status="embedded",
+        )
+        f_vid_ok = FileRecord(
+            root_id=root.id,
+            rel_path="anime/ep07.mkv",
+            parent_dir="anime",
+            filename="ep07.mkv",
+            ext=".mkv",
+            mime_type="video/x-matroska",
+            category="video",
+            size=1024,
+            mtime_ns=2,
+            status="embedded",
+        )
+        session.add_all([f_vid_bad, f_vid_ok])
+        await session.flush()
+
+        session.add_all(
+            [
+                FileAnalysis(file_id=f_vid_bad.id, ai_category="截图", summary="旧误判"),
+                FileAnalysis(file_id=f_vid_ok.id, ai_category="动漫番剧", summary="正常"),
+            ]
+        )
+        await session.commit()
+        vid_bad_id = f_vid_bad.id
+        vid_ok_id = f_vid_ok.id
+
+    app = create_app()
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        # Batch reanalyze only videos misclassified as "截图"
+        r_batch = await client.post(
+            "/api/files/reanalyze-batch",
+            json={"category": "video", "ai_category": "截图"},
+        )
+        assert r_batch.status_code == 200
+        assert r_batch.json() == {"matched": 1, "queued": 1}
+
+        # Single-file reanalyze on the other video
+        r_single = await client.post(f"/api/files/{vid_ok_id}/reanalyze")
+        assert r_single.status_code == 200
+        assert r_single.json() == {"status": "queued", "file_id": vid_ok_id}
+
+    async with test_db.session_factory() as session:
+        jobs = (await session.execute(select(Job).order_by(Job.id.asc()))).scalars().all()
+        assert len(jobs) == 2
+        assert {j.file_id for j in jobs} == {vid_bad_id, vid_ok_id}
+        assert all(j.job_type == "reanalyze" and j.status == "queued" for j in jobs)
+
+    await test_db.close()
+
+

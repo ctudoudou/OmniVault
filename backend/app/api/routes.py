@@ -28,7 +28,15 @@ from app.core.automation import (
     save_automation_policy,
 )
 from app.core.config import settings
-from app.db.models import AIProvider, FileRecord, FileTag, Job, OrganizePlan, WatchedRoot
+from app.db.models import (
+    AIProvider,
+    FileAnalysis,
+    FileRecord,
+    FileTag,
+    Job,
+    OrganizePlan,
+    WatchedRoot,
+)
 from app.db.session import db_manager, get_db
 from app.organizer.engine import execute_plan, generate_organize_plan, rollback_plan
 from app.queue.worker import worker
@@ -84,6 +92,12 @@ class OrganizePlanCreate(BaseModel):
     title: str | None = None
     max_actions: int = Field(default=500, ge=1, le=5000)
     exclude_prefixes: list[str] | None = None
+
+
+class ReanalyzeBatchRequest(BaseModel):
+    category: str | None = Field(default=None, max_length=32)
+    ai_category: str | None = Field(default=None, max_length=128)
+    root_id: int | None = None
 
 
 # ------------------------------------------------------------------------------
@@ -299,6 +313,59 @@ async def search_files(
     return {"items": [asdict(h) for h in hits], "total": total, "limit": limit, "offset": offset}
 
 
+@router.post("/files/reanalyze-batch")
+async def reanalyze_files_batch(
+    payload: ReanalyzeBatchRequest,
+    db: AsyncSession = Depends(get_db),
+):
+    stmt = select(FileRecord).where(FileRecord.is_deleted.is_(False))
+    if payload.category:
+        stmt = stmt.where(FileRecord.category == payload.category)
+    if payload.root_id is not None:
+        stmt = stmt.where(FileRecord.root_id == payload.root_id)
+    if payload.ai_category:
+        stmt = stmt.join(FileAnalysis, FileAnalysis.file_id == FileRecord.id).where(
+            FileAnalysis.ai_category == payload.ai_category
+        )
+
+    files = (await db.execute(stmt)).scalars().all()
+    if not files:
+        return {"matched": 0, "queued": 0}
+
+    file_ids = [f.id for f in files]
+    active_job_ids = set(
+        (
+            await db.execute(
+                select(Job.file_id).where(
+                    Job.file_id.in_(file_ids),
+                    Job.status.in_(("queued", "running")),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    queued = 0
+    for f in files:
+        f.status = "pending"
+        f.last_error = None
+        if f.id not in active_job_ids:
+            db.add(
+                Job(
+                    job_type="reanalyze",
+                    file_id=f.id,
+                    root_id=f.root_id,
+                    priority=5,
+                    status="queued",
+                )
+            )
+            queued += 1
+
+    await db.commit()
+    return {"matched": len(files), "queued": queued}
+
+
 @router.get("/files/{file_id}")
 async def get_file_detail(file_id: int, db: AsyncSession = Depends(get_db)):
     stmt = (
@@ -350,6 +417,37 @@ async def get_file_thumb(file_id: int, db: AsyncSession = Depends(get_db)):
     if not f or not f.thumb_path or not Path(f.thumb_path).is_file():
         raise HTTPException(status_code=404, detail="Thumbnail not found")
     return FileResponse(f.thumb_path, media_type="image/webp")
+
+
+@router.post("/files/{file_id}/reanalyze")
+async def reanalyze_file(file_id: int, db: AsyncSession = Depends(get_db)):
+    f = await db.get(FileRecord, file_id)
+    if not f or f.is_deleted:
+        raise HTTPException(status_code=404, detail="File not found")
+
+    existing_job = (
+        await db.execute(
+            select(Job).where(
+                Job.file_id == f.id,
+                Job.status.in_(("queued", "running")),
+            )
+        )
+    ).scalar_one_or_none()
+
+    f.status = "pending"
+    f.last_error = None
+    if existing_job is None:
+        db.add(
+            Job(
+                job_type="reanalyze",
+                file_id=f.id,
+                root_id=f.root_id,
+                priority=10,
+                status="queued",
+            )
+        )
+    await db.commit()
+    return {"status": "queued", "file_id": f.id}
 
 
 # ------------------------------------------------------------------------------

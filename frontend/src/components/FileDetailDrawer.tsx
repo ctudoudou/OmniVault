@@ -1,13 +1,14 @@
-import React from "react";
-import { Drawer, Image, Space, Tooltip, Typography } from "antd";
+import React, { useState } from "react";
+import { Button, Drawer, Image, Space, Tooltip, Typography, message } from "antd";
 import {
   CheckCircleFilled,
   CopyOutlined,
   FileTextOutlined,
+  ReloadOutlined,
   RobotOutlined,
   TagsOutlined,
 } from "@ant-design/icons";
-import { FileDetail, formatBytes } from "../api";
+import { api, FileDetail, formatBytes } from "../api";
 
 const { Paragraph, Text } = Typography;
 
@@ -28,10 +29,26 @@ export const CATEGORY_STYLE: Record<
 interface Props {
   file: FileDetail | null;
   onClose: () => void;
+  onRefresh?: (fileId: number) => void;
 }
 
-export const FileDetailDrawer: React.FC<Props> = ({ file, onClose }) => {
+export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) => {
+  const [reanalyzing, setReanalyzing] = useState(false);
   const cat = file ? CATEGORY_STYLE[file.category] || CATEGORY_STYLE.other : CATEGORY_STYLE.other;
+
+  const handleReanalyze = async () => {
+    if (!file) return;
+    setReanalyzing(true);
+    try {
+      await api.reanalyzeFile(file.id);
+      message.success("已加入重新分析队列，稍后自动更新结果");
+      onRefresh?.(file.id);
+    } catch (err) {
+      message.error(`重新分析失败: ${(err as Error).message}`);
+    } finally {
+      setReanalyzing(false);
+    }
+  };
 
   return (
     <Drawer
@@ -99,11 +116,23 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose }) => {
               >
                 <RobotOutlined /> AI 多模态理解
               </span>
-              {file.analysis?.model_used && (
-                <span style={{ fontSize: 11, color: "var(--ov-text-tertiary)" }}>
-                  {file.analysis.model_used}
-                </span>
-              )}
+              <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                {file.analysis?.model_used && (
+                  <span style={{ fontSize: 11, color: "var(--ov-text-tertiary)" }}>
+                    {file.analysis.model_used}
+                  </span>
+                )}
+                <Button
+                  size="small"
+                  type="text"
+                  icon={<ReloadOutlined />}
+                  loading={reanalyzing}
+                  onClick={handleReanalyze}
+                  style={{ fontSize: 12, padding: "0 6px" }}
+                >
+                  重新分析
+                </Button>
+              </span>
             </div>
             {file.analysis?.summary ? (
               <Paragraph style={{ marginBottom: 0, fontSize: 14, lineHeight: 1.65 }}>
