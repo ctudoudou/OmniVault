@@ -56,13 +56,13 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) 
       onClose={onClose}
       width={520}
       styles={{
-        header: { borderBottom: "1px solid var(--ov-border)", padding: "18px 24px" },
-        body: { padding: 24, background: "var(--ov-bg)" },
+        header: { borderBottom: "1px solid var(--ov-border)", padding: "16px 20px" },
+        body: { padding: 20, background: "var(--ov-bg)" },
       }}
       title={
         file ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
-            <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: "-0.015em" }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+            <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.015em" }}>
               {file.filename}
             </span>
             <Text type="secondary" copyable={{ icon: <CopyOutlined /> }} style={{ fontSize: 12 }}>
@@ -89,13 +89,13 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) 
               <Image
                 src={`/api/files/${file.id}/thumb`}
                 alt={file.filename}
-                style={{ maxHeight: 280, objectFit: "contain", borderRadius: 12 }}
+                style={{ maxHeight: 280, objectFit: "contain", borderRadius: 6 }}
               />
             </div>
           )}
 
           {/* AI Summary Callout */}
-          <div className="ov-card" style={{ padding: 18 }}>
+          <div className="ov-card" style={{ padding: 16 }}>
             <div
               style={{
                 display: "flex",
@@ -108,34 +108,36 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) 
                 style={{
                   fontSize: 13,
                   fontWeight: 600,
-                  color: "var(--ov-accent)",
+                  color: "var(--ov-text)",
                   display: "inline-flex",
                   alignItems: "center",
                   gap: 6,
                 }}
               >
-                <RobotOutlined /> AI 多模态理解
+                <RobotOutlined style={{ color: "var(--ov-text-secondary)" }} /> AI 多模态理解
               </span>
               <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                 {file.analysis?.model_used && (
-                  <span style={{ fontSize: 11, color: "var(--ov-text-tertiary)" }}>
+                  <span
+                    className="ov-badge"
+                    style={{ fontSize: 11, padding: "1px 6px" }}
+                  >
                     {file.analysis.model_used}
                   </span>
                 )}
                 <Button
                   size="small"
-                  type="text"
                   icon={<ReloadOutlined />}
                   loading={reanalyzing}
                   onClick={handleReanalyze}
-                  style={{ fontSize: 12, padding: "0 6px" }}
+                  style={{ fontSize: 12, height: 26, padding: "0 8px" }}
                 >
                   重新分析
                 </Button>
               </span>
             </div>
             {file.analysis?.summary ? (
-              <Paragraph style={{ marginBottom: 0, fontSize: 14, lineHeight: 1.65 }}>
+              <Paragraph style={{ marginBottom: 0, fontSize: 13.5, lineHeight: 1.65 }}>
                 {file.analysis.summary}
               </Paragraph>
             ) : (
@@ -145,19 +147,9 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) 
             )}
 
             {file.tags.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 14 }}>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 12 }}>
                 {file.tags.map((t) => (
-                  <span
-                    key={t}
-                    style={{
-                      fontSize: 12,
-                      padding: "3px 10px",
-                      borderRadius: 999,
-                      background: "var(--ov-accent-soft)",
-                      color: "var(--ov-accent)",
-                      fontWeight: 500,
-                    }}
-                  >
+                  <span key={t} className="ov-badge">
                     #{t}
                   </span>
                 ))}
@@ -165,16 +157,16 @@ export const FileDetailDrawer: React.FC<Props> = ({ file, onClose, onRefresh }) 
             )}
           </div>
 
-          {/* Apple-style Key-Value Metadata Inset List */}
+          {/* Key-Value Metadata List */}
           <div className="ov-card" style={{ overflow: "hidden" }}>
             <div className="ov-list-row">
               <span style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>类型</span>
               <span
                 style={{
                   fontSize: 12,
-                  fontWeight: 600,
-                  padding: "2px 10px",
-                  borderRadius: 999,
+                  fontWeight: 500,
+                  padding: "2px 8px",
+                  borderRadius: 6,
                   color: cat.color,
                   background: cat.bg,
                 }}

@@ -55,7 +55,6 @@ class PageErrorBoundary extends React.Component<
           <p style={{ color: "var(--ov-text-secondary)", fontSize: 13 }}>{this.state.errorMsg}</p>
           <Button
             type="primary"
-            shape="round"
             onClick={() => this.setState({ hasError: false, errorMsg: "" })}
           >
             重试加载
@@ -162,16 +161,16 @@ function OmniVaultShell({
 
   return (
     <div style={{ display: "flex", minHeight: "100vh", background: "var(--ov-bg)" }}>
-      {/* Frosted macOS Finder Sidebar */}
+      {/* shadcn/ui Sidebar */}
       <aside
         className="ov-sidebar"
         style={{
-          width: 244,
+          width: 240,
           flexShrink: 0,
           display: "flex",
           flexDirection: "column",
           justifyContent: "space-between",
-          padding: "18px 14px",
+          padding: "14px 12px",
           position: "sticky",
           top: 0,
           height: "100vh",
@@ -183,45 +182,57 @@ function OmniVaultShell({
             style={{
               display: "flex",
               alignItems: "center",
-              gap: 11,
-              padding: "6px 10px 22px",
+              gap: 10,
+              padding: "4px 8px 18px",
+              borderBottom: "1px solid var(--ov-border)",
+              marginBottom: 14,
             }}
           >
             <div
               style={{
-                width: 34,
-                height: 34,
-                borderRadius: 10,
-                background: "linear-gradient(145deg, #0071e3, #5e5ce6)",
+                width: 30,
+                height: 30,
+                borderRadius: 7,
+                background: "var(--ov-accent)",
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                color: "#fff",
-                fontSize: 17,
-                boxShadow: "0 4px 12px rgba(0, 113, 227, 0.28)",
+                color: "var(--ov-accent-fg)",
+                fontSize: 15,
               }}
             >
               <HddOutlined />
             </div>
             <div style={{ lineHeight: 1.15 }}>
-              <div style={{ fontWeight: 700, fontSize: 16, letterSpacing: "-0.025em" }}>
+              <div style={{ fontWeight: 600, fontSize: 14.5, letterSpacing: "-0.02em" }}>
                 OmniVault
               </div>
-              <div style={{ fontSize: 11, color: "var(--ov-text-tertiary)", marginTop: 2 }}>
+              <div style={{ fontSize: 11, color: "var(--ov-text-secondary)", marginTop: 2 }}>
                 智能磁盘空间与多模态库
               </div>
             </div>
           </div>
 
           {/* Navigation */}
-          <nav style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div
+            style={{
+              fontSize: 11,
+              fontWeight: 500,
+              color: "var(--ov-text-tertiary)",
+              padding: "0 10px 6px",
+              letterSpacing: "0.02em",
+            }}
+          >
+            工作区
+          </div>
+          <nav style={{ display: "flex", flexDirection: "column", gap: 2 }}>
             {NAV_ITEMS.map((item) => (
               <button
                 key={item.key}
                 className={`ov-nav-item ${tab === item.key ? "active" : ""}`}
                 onClick={() => setTab(item.key)}
               >
-                <span style={{ fontSize: 16, display: "inline-flex" }}>{item.icon}</span>
+                <span style={{ fontSize: 15, display: "inline-flex" }}>{item.icon}</span>
                 <span>{item.label}</span>
               </button>
             ))}
@@ -231,13 +242,13 @@ function OmniVaultShell({
         {/* Bottom System Status Card */}
         <div
           style={{
-            padding: 14,
-            borderRadius: 14,
+            padding: 12,
+            borderRadius: 8,
             background: "var(--ov-surface)",
             border: "1px solid var(--ov-border)",
             display: "flex",
             flexDirection: "column",
-            gap: 10,
+            gap: 9,
           }}
         >
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 12 }}>
@@ -245,11 +256,12 @@ function OmniVaultShell({
               <DatabaseOutlined /> 存储引擎
             </span>
             <span
+              className="ov-badge"
               style={{
                 fontWeight: 600,
-                fontSize: 11,
+                fontSize: 10.5,
                 textTransform: "uppercase",
-                color: "var(--ov-accent)",
+                padding: "1px 6px",
               }}
             >
               {health?.db_backend || "..."}
@@ -265,7 +277,6 @@ function OmniVaultShell({
 
           <Button
             block
-            shape="round"
             size="small"
             icon={health?.worker_paused ? <PlayCircleOutlined /> : <PauseCircleOutlined />}
             onClick={toggleWorker}
@@ -277,24 +288,24 @@ function OmniVaultShell({
 
       {/* Main Content Area */}
       <div style={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        {/* Frosted Google Drive / Spotlight Top Bar */}
+        {/* Top Bar */}
         <header
           className="ov-glass-bar"
           style={{
-            height: 66,
-            padding: "0 28px",
+            height: 56,
+            padding: "0 24px",
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
-            gap: 20,
+            gap: 16,
             position: "sticky",
             top: 0,
             zIndex: 20,
           }}
         >
-          <form onSubmit={handleSpotlightSubmit} style={{ flex: 1, maxWidth: 580 }}>
+          <form onSubmit={handleSpotlightSubmit} style={{ flex: 1, maxWidth: 480 }}>
             <div className="ov-spotlight-input">
-              <SearchOutlined style={{ color: "var(--ov-text-tertiary)", fontSize: 15 }} />
+              <SearchOutlined style={{ color: "var(--ov-text-tertiary)", fontSize: 14 }} />
               <input
                 ref={searchRef}
                 value={searchInput}
@@ -307,17 +318,18 @@ function OmniVaultShell({
                     setSearchInput("");
                     setActiveQuery("");
                   }}
-                  style={{ color: "var(--ov-text-tertiary)", cursor: "pointer", fontSize: 14 }}
+                  style={{ color: "var(--ov-text-tertiary)", cursor: "pointer", fontSize: 13 }}
                 />
               ) : (
                 <kbd
                   style={{
                     fontSize: 11,
-                    padding: "2px 6px",
-                    borderRadius: 6,
-                    border: "1px solid var(--ov-border-strong)",
-                    color: "var(--ov-text-tertiary)",
-                    fontFamily: "inherit",
+                    padding: "1px 5px",
+                    borderRadius: 4,
+                    background: "var(--ov-surface-2)",
+                    border: "1px solid var(--ov-border)",
+                    color: "var(--ov-text-secondary)",
+                    fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
                   }}
                 >
                   ⌘K
@@ -326,24 +338,12 @@ function OmniVaultShell({
             </div>
           </form>
 
-          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 6,
-                fontSize: 12.5,
-                color: "var(--ov-text-secondary)",
-                padding: "5px 12px",
-                borderRadius: 999,
-                background: "var(--ov-surface-2)",
-                border: "1px solid var(--ov-border)",
-              }}
-            >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <span className="ov-badge" style={{ padding: "4px 10px" }}>
               <span
                 style={{
-                  width: 7,
-                  height: 7,
+                  width: 6,
+                  height: 6,
                   borderRadius: "50%",
                   background: health?.worker_paused
                     ? "#f59e0b"
@@ -362,16 +362,15 @@ function OmniVaultShell({
             </span>
 
             <Tooltip title="自动化调度与加速策略">
-              <Button shape="circle" icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} />
+              <Button icon={<SettingOutlined />} onClick={() => setSettingsOpen(true)} />
             </Tooltip>
 
             <Tooltip title="刷新数据">
-              <Button shape="circle" icon={<ReloadOutlined />} onClick={refreshAll} />
+              <Button icon={<ReloadOutlined />} onClick={refreshAll} />
             </Tooltip>
 
             <Tooltip title={isDark ? "切换浅色外观" : "切换深色外观"}>
               <Button
-                shape="circle"
                 icon={isDark ? <SunOutlined /> : <MoonOutlined />}
                 onClick={onToggleTheme}
               />
@@ -380,7 +379,7 @@ function OmniVaultShell({
         </header>
 
         {/* Main Scrollable Canvas */}
-        <main style={{ flex: 1, padding: "28px 32px 48px", maxWidth: 1320, width: "100%", margin: "0 auto" }}>
+        <main style={{ flex: 1, padding: "24px 28px 44px", maxWidth: 1320, width: "100%", margin: "0 auto" }}>
           <PageErrorBoundary resetKey={tab}>
             {tab === "dashboard" && (
               <DashboardPage
@@ -427,21 +426,49 @@ export default function App() {
       theme={{
         algorithm: isDark ? theme.darkAlgorithm : theme.defaultAlgorithm,
         token: {
-          colorPrimary: isDark ? "#2997ff" : "#0071e3",
-          borderRadius: 12,
+          colorPrimary: isDark ? "#fafafa" : "#18181b",
+          borderRadius: 8,
+          borderRadiusSM: 6,
+          borderRadiusLG: 10,
+          controlHeight: 34,
+          fontSize: 13.5,
           fontFamily:
-            '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "PingFang SC", sans-serif',
+            '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif',
           ...(isDark
             ? {
-                colorBgBase: "#000000",
-                colorBgContainer: "#1c1c1e",
-                colorBgElevated: "#242426",
+                colorBgBase: "#09090b",
+                colorBgContainer: "#0c0c0e",
+                colorBgElevated: "#18181b",
+                colorBorder: "#27272a",
+                colorBorderSecondary: "#27272a",
+                colorText: "#fafafa",
+                colorTextSecondary: "#a1a1aa",
               }
             : {
-                colorBgBase: "#f5f5f7",
+                colorBgBase: "#fafafa",
                 colorBgContainer: "#ffffff",
                 colorBgElevated: "#ffffff",
+                colorBorder: "#e4e4e7",
+                colorBorderSecondary: "#e4e4e7",
+                colorText: "#09090b",
+                colorTextSecondary: "#71717a",
               }),
+        },
+        components: {
+          Button: {
+            primaryColor: isDark ? "#18181b" : "#fafafa",
+            defaultShadow: "none",
+            primaryShadow: "none",
+          },
+          Drawer: {
+            colorBgElevated: isDark ? "#09090b" : "#ffffff",
+          },
+          Modal: {
+            borderRadiusLG: 10,
+          },
+          Table: {
+            borderColor: isDark ? "#27272a" : "#e4e4e7",
+          },
         },
       }}
     >

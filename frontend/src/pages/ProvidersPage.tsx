@@ -107,7 +107,7 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em" }}>
             AI 算力节点
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
@@ -115,12 +115,11 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
           </p>
         </div>
         <Space>
-          <Button shape="round" size="large" icon={<PlusOutlined />} onClick={() => openPreset("cloud")}>
+          <Button size="large" icon={<PlusOutlined />} onClick={() => openPreset("cloud")}>
             云端 API
           </Button>
           <Button
             type="primary"
-            shape="round"
             size="large"
             icon={<ThunderboltOutlined />}
             onClick={() => openPreset("dgx")}
@@ -255,7 +254,6 @@ export const ProvidersPage: React.FC<Props> = ({ providers, onRefresh }) => {
                   </span>
 
                   <Button
-                    shape="round"
                     size="small"
                     icon={<ApiOutlined />}
                     loading={testingId === p.id}

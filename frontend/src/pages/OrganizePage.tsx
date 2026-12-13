@@ -134,7 +134,7 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em" }}>
             智能整理工作台
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
@@ -143,7 +143,6 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
         </div>
         <Button
           type="primary"
-          shape="round"
           size="large"
           icon={<PlusOutlined />}
           onClick={() => {
@@ -226,7 +225,6 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
 
                 <Space>
                   <Button
-                    shape="round"
                     size="small"
                     icon={<EyeOutlined />}
                     onClick={async () => setSelectedPlan(await api.organizePlanDetail(p.id))}
@@ -241,7 +239,6 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
                     >
                       <Button
                         type="primary"
-                        shape="round"
                         size="small"
                         icon={<PlayCircleOutlined />}
                         loading={busyId === p.id}
@@ -256,7 +253,6 @@ export const OrganizePage: React.FC<Props> = ({ roots }) => {
                       onConfirm={() => handleRollback(p.id)}
                     >
                       <Button
-                        shape="round"
                         size="small"
                         icon={<RollbackOutlined />}
                         loading={busyId === p.id}

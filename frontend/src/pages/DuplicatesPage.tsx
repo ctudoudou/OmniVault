@@ -75,7 +75,7 @@ export const DuplicatesPage: React.FC = () => {
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 14 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em" }}>
             去重与媒体空间优化
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
@@ -282,7 +282,6 @@ export const DuplicatesPage: React.FC = () => {
                 </span>
                 <Button
                   type="primary"
-                  shape="round"
                   size="small"
                   icon={<RadarChartOutlined />}
                   loading={probing}

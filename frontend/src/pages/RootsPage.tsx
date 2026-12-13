@@ -85,7 +85,7 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
     <div style={{ display: "flex", flexDirection: "column", gap: 22 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-end", flexWrap: "wrap", gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em" }}>
             NAS 存储目录
           </h1>
           <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
@@ -94,7 +94,6 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
         </div>
         <Button
           type="primary"
-          shape="round"
           size="large"
           icon={<FolderAddOutlined />}
           onClick={() => setOpen(true)}
@@ -207,7 +206,6 @@ export const RootsPage: React.FC<Props> = ({ roots, onRefresh }) => {
 
                 <Button
                   type="primary"
-                  shape="round"
                   size="small"
                   icon={<SyncOutlined spin={Boolean(r.is_scanning) || scanningId === r.id} />}
                   loading={Boolean(r.is_scanning) || scanningId === r.id}

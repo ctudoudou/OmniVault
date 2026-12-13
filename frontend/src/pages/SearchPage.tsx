@@ -120,10 +120,10 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
         }}
       >
         <div>
-          <h1 style={{ margin: 0, fontSize: 28, fontWeight: 700, letterSpacing: "-0.03em" }}>
+          <h1 style={{ margin: 0, fontSize: 24, fontWeight: 600, letterSpacing: "-0.025em" }}>
             {searchQuery ? `“${searchQuery}” 的检索结果` : "浏览与语义检索"}
           </h1>
-          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+          <p style={{ margin: "4px 0 0", fontSize: 13.5, color: "var(--ov-text-secondary)" }}>
             共 {total.toLocaleString()} 个文件（当前第 {page} 页，每页 {pageSize} 条）· 支持自然语言、OCR 文字与标签混合检索
           </p>
         </div>
@@ -363,9 +363,9 @@ export const SearchPage: React.FC<Props> = ({ searchQuery, onSelectFile }) => {
                     <span
                       style={{
                         fontSize: 11.5,
-                        fontWeight: 600,
-                        padding: "2px 10px",
-                        borderRadius: 999,
+                        fontWeight: 500,
+                        padding: "2px 8px",
+                        borderRadius: 6,
                         color: meta.color,
                         background: meta.bg,
                       }}

@@ -30,15 +30,15 @@ export const DashboardPage: React.FC<Props> = ({ overview, onSelectFile, onNavig
           <h1
             style={{
               margin: 0,
-              fontSize: 28,
-              fontWeight: 700,
-              letterSpacing: "-0.03em",
-              lineHeight: 1.2,
+              fontSize: 24,
+              fontWeight: 600,
+              letterSpacing: "-0.025em",
+              lineHeight: 1.25,
             }}
           >
             存储概览
           </h1>
-          <p style={{ margin: "6px 0 0", fontSize: 14, color: "var(--ov-text-secondary)" }}>
+          <p style={{ margin: "4px 0 0", fontSize: 13.5, color: "var(--ov-text-secondary)" }}>
             实时掌握 Unraid 空间分布、多模态识别进度与大文件占比
           </p>
         </div>
@@ -66,40 +66,40 @@ export const DashboardPage: React.FC<Props> = ({ overview, onSelectFile, onNavig
             sub: queuedCount > 0 ? "DGX Spark 后台处理中" : "全部已完成",
           },
         ].map((m) => (
-          <div key={m.label} className="ov-card" style={{ padding: "20px 22px" }}>
+          <div key={m.label} className="ov-card" style={{ padding: "18px 20px" }}>
             <div style={{ fontSize: 13, color: "var(--ov-text-secondary)", fontWeight: 500 }}>
               {m.label}
             </div>
             <div
               className="ov-tabular"
               style={{
-                fontSize: 30,
-                fontWeight: 700,
-                letterSpacing: "-0.03em",
+                fontSize: 26,
+                fontWeight: 600,
+                letterSpacing: "-0.025em",
                 marginTop: 6,
-                lineHeight: 1.15,
+                lineHeight: 1.2,
               }}
             >
               {m.value}
             </div>
-            <div style={{ fontSize: 12, color: "var(--ov-text-tertiary)", marginTop: 6 }}>
+            <div style={{ fontSize: 12, color: "var(--ov-text-tertiary)", marginTop: 4 }}>
               {m.sub}
             </div>
           </div>
         ))}
       </div>
 
-      {/* macOS System Settings–style Segmented Storage Bar */}
-      <div className="ov-card" style={{ padding: "22px 24px" }}>
+      {/* Segmented Storage Bar */}
+      <div className="ov-card" style={{ padding: "18px 20px" }}>
         <div
           style={{
             display: "flex",
             justifyContent: "space-between",
             alignItems: "baseline",
-            marginBottom: 14,
+            marginBottom: 12,
           }}
         >
-          <span style={{ fontSize: 16, fontWeight: 600, letterSpacing: "-0.015em" }}>
+          <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: "-0.015em" }}>
             按文件类型空间分布
           </span>
           <span className="ov-tabular" style={{ fontSize: 13, color: "var(--ov-text-secondary)" }}>
@@ -112,8 +112,8 @@ export const DashboardPage: React.FC<Props> = ({ overview, onSelectFile, onNavig
             <div
               style={{
                 display: "flex",
-                height: 16,
-                borderRadius: 999,
+                height: 10,
+                borderRadius: 6,
                 overflow: "hidden",
                 background: "var(--ov-surface-2)",
                 gap: 2,
